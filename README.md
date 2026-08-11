@@ -33,7 +33,7 @@
 ├── datasource/          # MySQL 元数据读取、只读执行、SQL 校验
 ├── chart/               # ECharts option 生成与校验
 ├── config/              # 配置加载（yaml + env 展开 + 校验）
-├── docs/sample/         # 示例数据库脚本（sales 表 + 演示数据）
+├── docs/sample/         # 示例数据库脚本（销售/产品/订单/营销/HR 多域表）
 ├── config.yaml          # 示例配置
 └── go.mod
 ```
@@ -64,7 +64,15 @@ model:
 
 ### 2. 准备数据库并导入示例数据
 
-`docs/sample/schema.sql` 提供一张 `sales` 销售明细表（3 区域 × 3 产品 × 近 6 个月演示数据，日期相对当前时间生成）：
+`docs/sample/schema.sql` 提供 13 张表，覆盖销售、产品与库存、客户与订单、运营与营销、人力资源五个业务域，日期相对当前时间生成：
+
+| 业务域 | 表 | 说明 |
+| --- | --- | --- |
+| 销售 | `sales` | 销售明细（3 区域 × 3 产品 × 近 6 个月） |
+| 产品与库存 | `categories` / `products` / `inventory` | 品类、商品、库存 |
+| 客户与订单 | `customers` / `orders` / `order_items` | 客户、订单、订单明细 |
+| 运营与营销 | `campaigns` / `coupons` / `traffic` | 营销活动、优惠券、流量统计 |
+| 人力资源 | `departments` / `employees` / `salaries` | 部门、员工、薪资 |
 
 ```bash
 mysql -u root -p < docs/sample/schema.sql

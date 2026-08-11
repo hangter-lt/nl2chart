@@ -1,0 +1,278 @@
+{
+  "description": "NL2Chart 测试用例集：基于 nl2chart_demo 数据库的 13 张表，覆盖销售、产品与库存、客户与订单、运营与营销、人力资源五个业务域。每个用例包含自然语言问题、期望候选表、期望 SQL 形态、期望图表类型与数据维度。用于验证 NL2Chart 端到端能力。",
+  "version": "1.0",
+  "database": "nl2chart_demo",
+  "cases": [
+    {
+      "id": "TC-001",
+      "domain": "销售",
+      "question": "统计近6个月各区域的销售额",
+      "intent": "clear",
+      "candidate_tables": ["sales"],
+      "expected_sql_pattern": "SELECT region, SUM(amount) FROM sales WHERE order_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH) GROUP BY region ORDER BY SUM(amount) DESC",
+      "expected_chart_type": "bar",
+      "expected_dimensions": {"x": "region", "y": "amount", "aggregate": "SUM"},
+      "notes": "基础聚合，单表查询，时间范围明确"
+    },
+    {
+      "id": "TC-002",
+      "domain": "销售",
+      "question": "对比近6个月各区域各产品的销售额",
+      "intent": "clear",
+      "candidate_tables": ["sales"],
+      "expected_sql_pattern": "SELECT region, product, SUM(amount) FROM sales WHERE order_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH) GROUP BY region, product",
+      "expected_chart_type": "bar",
+      "expected_dimensions": {"x": "product", "y": "amount", "series": "region", "aggregate": "SUM"},
+      "notes": "多维度分组，适合分组柱状图"
+    },
+    {
+      "id": "TC-003",
+      "domain": "销售",
+      "question": "统计销售额",
+      "intent": "clarification",
+      "candidate_tables": ["sales"],
+      "expected_clarification_questions": ["请提供统计的时间范围", "请说明需要按哪个维度分组（如区域、产品）"],
+      "notes": "意图不清晰，缺少时间范围与分组维度"
+    },
+    {
+      "id": "TC-004",
+      "domain": "产品与库存",
+      "question": "查询各品类的商品数量与平均售价",
+      "intent": "clear",
+      "candidate_tables": ["categories", "products"],
+      "expected_sql_pattern": "SELECT c.name, COUNT(p.id), AVG(p.price) FROM products p JOIN categories c ON p.category_id = c.id GROUP BY c.name",
+      "expected_chart_type": "bar",
+      "expected_dimensions": {"x": "category", "y": ["count", "avg_price"], "aggregate": ["COUNT", "AVG"]},
+      "notes": "JOIN 查询，双指标对比"
+    },
+    {
+      "id": "TC-005",
+      "domain": "产品与库存",
+      "question": "查看库存低于安全库存的商品清单",
+      "intent": "clear",
+      "candidate_tables": ["products", "inventory"],
+      "expected_sql_pattern": "SELECT p.name, i.warehouse, i.quantity, i.safety_stock FROM inventory i JOIN products p ON i.product_id = p.id WHERE i.quantity < i.safety_stock",
+      "expected_chart_type": "bar",
+      "expected_dimensions": {"x": "product", "y": "quantity", "filter": "quantity < safety_stock"},
+      "notes": "条件过滤查询，库存预警场景"
+    },
+    {
+      "id": "TC-006",
+      "domain": "产品与库存",
+      "question": "统计各仓库的库存总量",
+      "intent": "clear",
+      "candidate_tables": ["inventory"],
+      "expected_sql_pattern": "SELECT warehouse, SUM(quantity) FROM inventory GROUP BY warehouse ORDER BY SUM(quantity) DESC",
+      "expected_chart_type": "bar",
+      "expected_dimensions": {"x": "warehouse", "y": "quantity", "aggregate": "SUM"},
+      "notes": "单表聚合，仓库维度"
+    },
+    {
+      "id": "TC-007",
+      "domain": "客户与订单",
+      "question": "统计近6个月各会员等级已完成订单的汇总金额",
+      "intent": "clear",
+      "candidate_tables": ["orders", "customers"],
+      "expected_sql_pattern": "SELECT c.level, COUNT(o.id), SUM(o.total_amount) FROM orders o JOIN customers c ON o.customer_id = c.id WHERE o.status = 'completed' AND o.created_at >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH) GROUP BY c.level ORDER BY SUM(o.total_amount) DESC",
+      "expected_chart_type": "bar",
+      "expected_dimensions": {"x": "level", "y": "total_amount", "aggregate": "SUM", "filter": "status='completed'"},
+      "notes": "跨表 JOIN + ENUM 过滤 + 时间范围，典型电商分析场景"
+    },
+    {
+      "id": "TC-008",
+      "domain": "客户与订单",
+      "question": "查询各订单状态的数量分布",
+      "intent": "clear",
+      "candidate_tables": ["orders"],
+      "expected_sql_pattern": "SELECT status, COUNT(*) FROM orders GROUP BY status",
+      "expected_chart_type": "pie",
+      "expected_dimensions": {"x": "status", "y": "count", "aggregate": "COUNT"},
+      "notes": "ENUM 字段分组，适合饼图展示状态占比"
+    },
+    {
+      "id": "TC-009",
+      "domain": "客户与订单",
+      "question": "统计各区域客户的订单总额",
+      "intent": "clear",
+      "candidate_tables": ["orders", "customers"],
+      "expected_sql_pattern": "SELECT c.region, SUM(o.total_amount) FROM orders o JOIN customers c ON o.customer_id = c.id GROUP BY c.region ORDER BY SUM(o.total_amount) DESC",
+      "expected_chart_type": "bar",
+      "expected_dimensions": {"x": "region", "y": "total_amount", "aggregate": "SUM"},
+      "notes": "跨表 JOIN，区域维度聚合"
+    },
+    {
+      "id": "TC-010",
+      "domain": "客户与订单",
+      "question": "查询未支付的订单",
+      "intent": "clear",
+      "candidate_tables": ["orders"],
+      "expected_sql_pattern": "SELECT order_no, customer_id, total_amount, created_at FROM orders WHERE paid_at IS NULL",
+      "expected_chart_type": "bar",
+      "expected_dimensions": {"x": "order_no", "y": "total_amount", "filter": "paid_at IS NULL"},
+      "notes": "NULL 值过滤查询"
+    },
+    {
+      "id": "TC-011",
+      "domain": "客户与订单",
+      "question": "统计近6个月各商品的销量排行",
+      "intent": "clear",
+      "candidate_tables": ["order_items", "products", "orders"],
+      "expected_sql_pattern": "SELECT p.name, SUM(oi.quantity) FROM order_items oi JOIN products p ON oi.product_id = p.id JOIN orders o ON oi.order_id = o.id WHERE o.created_at >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH) GROUP BY p.name ORDER BY SUM(oi.quantity) DESC LIMIT 10",
+      "expected_chart_type": "bar",
+      "expected_dimensions": {"x": "product", "y": "quantity", "aggregate": "SUM", "limit": 10},
+      "notes": "三表 JOIN + 排行榜 + LIMIT"
+    },
+    {
+      "id": "TC-012",
+      "domain": "运营与营销",
+      "question": "统计各营销渠道的预算与实际花费对比",
+      "intent": "clear",
+      "candidate_tables": ["campaigns"],
+      "expected_sql_pattern": "SELECT channel, SUM(budget), SUM(spent) FROM campaigns GROUP BY channel",
+      "expected_chart_type": "bar",
+      "expected_dimensions": {"x": "channel", "y": ["budget", "spent"], "aggregate": "SUM"},
+      "notes": "双指标对比，ENUM 渠道分组"
+    },
+    {
+      "id": "TC-013",
+      "domain": "运营与营销",
+      "question": "查询正在进行中的营销活动",
+      "intent": "clear",
+      "candidate_tables": ["campaigns"],
+      "expected_sql_pattern": "SELECT name, channel, budget, spent FROM campaigns WHERE status = 'running'",
+      "expected_chart_type": "bar",
+      "expected_dimensions": {"x": "name", "y": ["budget", "spent"], "filter": "status='running'"},
+      "notes": "ENUM 状态过滤"
+    },
+    {
+      "id": "TC-014",
+      "domain": "运营与营销",
+      "question": "统计近6个月各流量渠道的UV趋势",
+      "intent": "clear",
+      "candidate_tables": ["traffic"],
+      "expected_sql_pattern": "SELECT stat_date, channel, unique_visitors FROM traffic WHERE stat_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH) ORDER BY stat_date",
+      "expected_chart_type": "line",
+      "expected_dimensions": {"x": "stat_date", "y": "unique_visitors", "series": "channel"},
+      "notes": "时间序列数据，适合折线图展示趋势"
+    },
+    {
+      "id": "TC-015",
+      "domain": "运营与营销",
+      "question": "统计各优惠券的使用率",
+      "intent": "clear",
+      "candidate_tables": ["coupons"],
+      "expected_sql_pattern": "SELECT code, used_count, total_quota, ROUND(used_count/total_quota*100, 2) FROM coupons WHERE total_quota > 0",
+      "expected_chart_type": "bar",
+      "expected_dimensions": {"x": "code", "y": "usage_rate"},
+      "notes": "计算字段（使用率），需要除法运算"
+    },
+    {
+      "id": "TC-016",
+      "domain": "运营与营销",
+      "question": "对比各渠道的跳出率与平均停留时长",
+      "intent": "clear",
+      "candidate_tables": ["traffic"],
+      "expected_sql_pattern": "SELECT channel, AVG(bounce_rate), AVG(avg_duration) FROM traffic GROUP BY channel",
+      "expected_chart_type": "bar",
+      "expected_dimensions": {"x": "channel", "y": ["bounce_rate", "avg_duration"], "aggregate": "AVG"},
+      "notes": "双指标均值对比"
+    },
+    {
+      "id": "TC-017",
+      "domain": "人力资源",
+      "question": "统计各部门的员工人数",
+      "intent": "clear",
+      "candidate_tables": ["departments", "employees"],
+      "expected_sql_pattern": "SELECT d.name, COUNT(e.id) FROM departments d JOIN employees e ON e.department_id = d.id GROUP BY d.name ORDER BY COUNT(e.id) DESC",
+      "expected_chart_type": "bar",
+      "expected_dimensions": {"x": "department", "y": "count", "aggregate": "COUNT"},
+      "notes": "跨表 JOIN + COUNT 聚合"
+    },
+    {
+      "id": "TC-018",
+      "domain": "人力资源",
+      "question": "查询各员工状态的分布",
+      "intent": "clear",
+      "candidate_tables": ["employees"],
+      "expected_sql_pattern": "SELECT status, COUNT(*) FROM employees GROUP BY status",
+      "expected_chart_type": "pie",
+      "expected_dimensions": {"x": "status", "y": "count", "aggregate": "COUNT"},
+      "notes": "ENUM 状态分组，适合饼图"
+    },
+    {
+      "id": "TC-019",
+      "domain": "人力资源",
+      "question": "统计各部门的薪资总支出",
+      "intent": "clear",
+      "candidate_tables": ["departments", "employees", "salaries"],
+      "expected_sql_pattern": "SELECT d.name, SUM(s.base_salary + s.bonus + s.allowance) FROM departments d JOIN employees e ON e.department_id = d.id JOIN salaries s ON s.employee_id = e.id GROUP BY d.name ORDER BY SUM(s.base_salary + s.bonus + s.allowance) DESC",
+      "expected_chart_type": "bar",
+      "expected_dimensions": {"x": "department", "y": "total_salary", "aggregate": "SUM"},
+      "notes": "三表 JOIN + 多字段求和（基本工资+奖金+津贴）"
+    },
+    {
+      "id": "TC-020",
+      "domain": "人力资源",
+      "question": "统计员工的性别比例",
+      "intent": "clear",
+      "candidate_tables": ["employees"],
+      "expected_sql_pattern": "SELECT gender, COUNT(*) FROM employees GROUP BY gender",
+      "expected_chart_type": "pie",
+      "expected_dimensions": {"x": "gender", "y": "count", "aggregate": "COUNT"},
+      "notes": "ENUM 性别分组，适合饼图展示比例"
+    },
+    {
+      "id": "TC-021",
+      "domain": "跨域综合",
+      "question": "统计各区域客户的平均订单金额",
+      "intent": "clear",
+      "candidate_tables": ["orders", "customers"],
+      "expected_sql_pattern": "SELECT c.region, AVG(o.total_amount) FROM orders o JOIN customers c ON o.customer_id = c.id GROUP BY c.region",
+      "expected_chart_type": "bar",
+      "expected_dimensions": {"x": "region", "y": "avg_amount", "aggregate": "AVG"},
+      "notes": "跨域 JOIN + AVG 聚合"
+    },
+    {
+      "id": "TC-022",
+      "domain": "跨域综合",
+      "question": "查询近6个月销售额最高的产品及其库存情况",
+      "intent": "clear",
+      "candidate_tables": ["sales", "products", "inventory"],
+      "expected_sql_pattern": "SELECT p.name, SUM(s.amount), i.quantity FROM sales s JOIN products p ON s.product = p.name JOIN inventory i ON i.product_id = p.id WHERE s.order_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH) GROUP BY p.name ORDER BY SUM(s.amount) DESC LIMIT 5",
+      "expected_chart_type": "bar",
+      "expected_dimensions": {"x": "product", "y": ["sales_amount", "inventory"], "limit": 5},
+      "notes": "跨域关联销售与库存，TOP N 查询"
+    },
+    {
+      "id": "TC-023",
+      "domain": "跨域综合",
+      "question": "统计各部门员工的平均薪资与平均年龄",
+      "intent": "clear",
+      "candidate_tables": ["departments", "employees", "salaries"],
+      "expected_sql_pattern": "SELECT d.name, AVG(s.base_salary), AVG(e.age) FROM departments d JOIN employees e ON e.department_id = d.id JOIN salaries s ON s.employee_id = e.id GROUP BY d.name",
+      "expected_chart_type": "bar",
+      "expected_dimensions": {"x": "department", "y": ["avg_salary", "avg_age"], "aggregate": "AVG"},
+      "notes": "三表 JOIN + 双 AVG 指标"
+    },
+    {
+      "id": "TC-024",
+      "domain": "跨域综合",
+      "question": "查询近6个月各渠道流量与销售额的关联分析",
+      "intent": "clear",
+      "candidate_tables": ["sales", "traffic"],
+      "expected_sql_pattern": "SELECT DATE_FORMAT(s.order_date, '%Y-%m') AS month, SUM(s.amount) AS sales, AVG(t.unique_visitors) AS uv FROM sales s LEFT JOIN traffic t ON s.order_date = t.stat_date WHERE s.order_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH) GROUP BY month ORDER BY month",
+      "expected_chart_type": "line",
+      "expected_dimensions": {"x": "month", "y": ["sales", "uv"], "aggregate": ["SUM", "AVG"]},
+      "notes": "跨域关联分析与时间序列，双 Y 轴折线图"
+    },
+    {
+      "id": "TC-025",
+      "domain": "跨域综合",
+      "question": "分析",
+      "intent": "clarification",
+      "candidate_tables": [],
+      "expected_clarification_questions": ["请说明需要分析的业务域（如销售、订单、库存等）", "请提供需要分析的指标与维度"],
+      "notes": "意图过于模糊，无法确定候选表"
+    }
+  ]
+}
