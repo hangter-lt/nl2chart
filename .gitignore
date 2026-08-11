@@ -1,0 +1,30 @@
+# 编译产物
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# 测试与覆盖率
+*.test
+*.out
+coverage.txt
+
+# Go 工作目录
+vendor/
+
+# 运行时生成的目录
+logs/
+meta/
+
+# IDE 配置
+.trae/
+.idea/
+.vscode/
+*.swp
+
+# 配置文件中的本地敏感信息
+config.yaml
+config.local.yaml
+.env
+.env.local

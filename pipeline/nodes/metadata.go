@@ -1,0 +1,162 @@
+package nodes
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"nl2chart/datasource"
+)
+
+// formatMetadata 把数据库表元数据格式化为易读的文本摘要（表结构、列名、
+// 类型与注释），供 LLM 理解可用的表与列结构。
+func formatMetadata(tables []*datasource.TableMeta) string {
+	if len(tables) == 0 {
+		return "(no table metadata)"
+	}
+	var b strings.Builder
+	for _, t := range tables {
+		fmt.Fprintf(&b, "TABLE %s.%s", t.Schema, t.Name)
+		if t.Comment != "" {
+			fmt.Fprintf(&b, " -- %s", t.Comment)
+		}
+		if t.RowCount > 0 {
+			fmt.Fprintf(&b, " (~%d rows)", t.RowCount)
+		}
+		b.WriteString("\n")
+		if t.Description != "" {
+			fmt.Fprintf(&b, "  描述: %s\n", t.Description)
+		}
+		for _, c := range t.Columns {
+			fmt.Fprintf(&b, "  - %s (%s)", c.Name, c.DataType)
+			if c.IsPrimaryKey {
+				b.WriteString(" [PK]")
+			}
+			if c.Comment != "" {
+				fmt.Fprintf(&b, ": %s", c.Comment)
+			}
+			if len(c.EnumValues) > 0 {
+				b.WriteString(" [enum: ")
+				b.WriteString(formatValueList(c.EnumValues))
+				b.WriteString("]")
+			} else if len(c.SampleValues) > 0 {
+				b.WriteString(" [values: ")
+				b.WriteString(formatValueList(c.SampleValues))
+				b.WriteString("]")
+			}
+			b.WriteString("\n")
+		}
+	}
+	return b.String()
+}
+
+// formatValueList 格式化值列表：超过 10 个时截断为前 10 个并追加省略号。
+func formatValueList(values []string) string {
+	if len(values) > 10 {
+		return strings.Join(values[:10], ", ") + "..."
+	}
+	return strings.Join(values, ", ")
+}
+
+// formatQA 把对话历史格式化为「序号. Q/A」的文本形式，作为通用的历史
+// 文本化工具保留。
+func formatQA(history []QA) string {
+	if len(history) == 0 {
+		return "(none)"
+	}
+	var b strings.Builder
+	for i, qa := range history {
+		fmt.Fprintf(&b, "%d. Q: %s\n   A: %s\n", i+1, qa.Question, qa.Answer)
+	}
+	return b.String()
+}
+
+// formatQueryResult 把查询结果格式化为 JSON 文本（列名、列类型、抽样行
+// 与总行数）。为避免上下文过长，最多只保留前 maxSampleRows 行样本。
+func formatQueryResult(r *datasource.QueryResult) string {
+	if r == nil {
+		return "(no data)"
+	}
+	rows := r.Rows
+	const maxSampleRows = 50
+	if len(rows) > maxSampleRows {
+		rows = rows[:maxSampleRows]
+	}
+	types := make([]string, len(r.Types))
+	for i, t := range r.Types {
+		types[i] = string(t)
+	}
+	payload := map[string]any{
+		"columns":     r.Columns,
+		"types":       types,
+		"rows":        rows,
+		"total_count": r.TotalCount,
+	}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Sprintf("(failed to format query result: %v)", err)
+	}
+	return string(b)
+}
+
+// formatManifest 把表 manifest 头信息格式化为易读的文本摘要，供 clarify 阶段
+// 判断意图清晰度与候选表选择使用。输出格式：
+// TABLE schema.table -- comment (N columns, keywords: kw1,kw2)
+func formatManifest(manifests []*datasource.TableManifest) string {
+	if len(manifests) == 0 {
+		return "(no table manifest)"
+	}
+	var b strings.Builder
+	for _, m := range manifests {
+		fmt.Fprintf(&b, "TABLE %s.%s", m.Schema, m.Name)
+		if m.Comment != "" {
+			fmt.Fprintf(&b, " -- %s", m.Comment)
+		}
+		b.WriteString(" (")
+		fmt.Fprintf(&b, "%d columns", m.ColumnCount)
+		if len(m.ColumnKeywords) > 0 {
+			fmt.Fprintf(&b, ", keywords: %s", strings.Join(m.ColumnKeywords, ","))
+		}
+		b.WriteString(")\n")
+		if m.Description != "" {
+			fmt.Fprintf(&b, "  描述: %s\n", m.Description)
+		}
+	}
+	return b.String()
+}
+
+// tableRefPattern 匹配 SQL 中 FROM/JOIN/INTO/UPDATE 后的表名（可选 schema 前缀与反引号）。
+// 这是一个启发式正则，不是完整的 SQL 解析器，仅用于候选表回退检测。
+var tableRefPattern = regexp.MustCompile("(?i)\\b(?:FROM|JOIN|INTO|UPDATE)\\s+`?([a-zA-Z_][\\w.]*)`?")
+
+// referencesNonCandidateTables 检查 SQL 是否引用了候选表集之外的表。
+// 通过简单的正则匹配 FROM/JOIN/INTO/UPDATE 后的表名来判断，不是完整的 SQL 解析器。
+// 候选表名匹配大小写不敏感，schema.table 形式会同时登记带前缀与不带前缀两种形式。
+func referencesNonCandidateTables(sql string, candidates []string) bool {
+	candidateSet := make(map[string]bool, len(candidates)*2)
+	for _, c := range candidates {
+		lower := strings.ToLower(c)
+		candidateSet[lower] = true
+		if idx := strings.LastIndex(c, "."); idx >= 0 {
+			candidateSet[strings.ToLower(c[idx+1:])] = true
+		}
+	}
+
+	matches := tableRefPattern.FindAllStringSubmatch(sql, -1)
+	for _, match := range matches {
+		if len(match) < 2 {
+			continue
+		}
+		ref := match[1]
+		name := ref
+		if idx := strings.LastIndex(name, "."); idx >= 0 {
+			name = name[idx+1:]
+		}
+		name = strings.ToLower(strings.Trim(name, "`"))
+		if !candidateSet[name] {
+			return true
+		}
+	}
+	return false
+}

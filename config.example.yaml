@@ -1,0 +1,40 @@
+model:
+  provider: openai-compatible   # OpenAI 兼容端点接入 DeepSeek
+  base_url: https://api.deepseek.com/v1
+  api_key: sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  name: deepseek-v4-flash            # 模型 id 可配置
+  temperature: 0.1              # 生成 SQL/JSON 建议低温
+
+datasource:
+  type: mysql
+  dsn: "user:password@tcp(localhost:3306)/nl2chart?charset=utf8&parseTime=True&loc=Local"                       # 只读账号 DSN
+  meta_dsn: "user:password@tcp(localhost:3306)/nl2chart?charset=utf8&parseTime=True&loc=Local"                  # 元数据读取可复用主 DSN 或独立
+  max_rows: 1000
+  query_timeout: 30s
+  max_concurrency: 4
+  meta_cache:
+    dir: "./meta"
+
+retry:
+  max_attempts: 1
+  initial_backoff: 500ms
+
+sandbox:                        # M6 使用，预留配置
+  docker_image: nl2chart-python:latest
+  memory_limit: 512m
+  cpu_limit: 1
+  timeout: 60s
+  max_output_bytes: 1048576
+
+log:                            # 按类别分文件输出：llm/sql/session 各一个 + all 汇总
+  dir: ./logs
+  level: info                   # debug/info/warn/error
+  console: true                 # 是否同时输出到控制台
+
+debug:
+  enable_callback: true   # 打印各节点中间产物
+  log_sql: true
+  devops:                 # Eino Dev 可视化调试（需配合 Eino Dev 插件使用）
+    enable: true         # 启用后需在流水线编译前启动调试服务，运行结束后进程保持存活
+    ip: 127.0.0.1         # 监听地址（默认仅本机可连）
+    port: "52538"         # 监听端口
