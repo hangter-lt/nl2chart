@@ -31,6 +31,12 @@ const (
 	DefaultSandboxTimeout = 60 * time.Second
 	// DefaultMaxOutputBytes 沙箱执行默认最大输出字节数。
 	DefaultMaxOutputBytes = 1048576
+	// DefaultSandboxPidsLimit 沙箱容器默认 PID 数量上限。
+	DefaultSandboxPidsLimit = 64
+	// DefaultSandboxKeepScripts 宿主留痕脚本默认保留最近次数。
+	DefaultSandboxKeepScripts = 20
+	// DefaultScriptDir 默认脚本保留目录（当前目录下的 scripts 子目录）。
+	DefaultScriptDir = "./scripts"
 	// DefaultLogDir 默认日志输出目录。
 	DefaultLogDir = "./logs"
 	// DefaultLogLevel 默认日志级别。
@@ -79,6 +85,10 @@ type DatasourceConfig struct {
 	DSN string `yaml:"dsn"`
 	// MetaDSN 用于读取元数据的连接串，为空时复用 DSN。
 	MetaDSN string `yaml:"meta_dsn"`
+	// SandboxDSN 沙箱容器内连接数据库的连接串，为空时复用 DSN。
+	// 当沙箱使用默认 bridge 网络时，可通过此字段指定 host.docker.internal
+	// 经宿主机端口映射访问 DB 容器。
+	SandboxDSN string `yaml:"sandbox_dsn"`
 	// MaxRows 单次查询返回的最大行数。
 	MaxRows int `yaml:"max_rows"`
 	// QueryTimeout 单次查询超时时间。
@@ -110,8 +120,12 @@ type RetryConfig struct {
 
 // SandboxConfig Python 沙箱执行配置。
 type SandboxConfig struct {
+	// Enabled 是否启用 Python 沙箱执行功能。
+	Enabled bool `yaml:"enabled"`
 	// DockerImage 沙箱使用的 Docker 镜像。
 	DockerImage string `yaml:"docker_image"`
+	// Network 沙箱网络模式，空字符串表示默认网络（沙箱可连库取数），可填 internal（仅同网络内容器互通、禁止外网）。
+	Network string `yaml:"network"`
 	// MemoryLimit 沙箱内存上限（如 "512m"）。
 	MemoryLimit string `yaml:"memory_limit"`
 	// CPULimit 沙箱 CPU 配额（核数）。
@@ -120,6 +134,12 @@ type SandboxConfig struct {
 	Timeout Duration `yaml:"timeout"`
 	// MaxOutputBytes 沙箱最大输出字节数。
 	MaxOutputBytes int `yaml:"max_output_bytes"`
+	// PidsLimit 沙箱容器 PID 数量上限。
+	PidsLimit int `yaml:"pids_limit"`
+	// KeepScripts 宿主留痕脚本保留最近次数（超限自动清理）。
+	KeepScripts int `yaml:"keep_scripts"`
+	// ScriptDir 宿主留痕脚本保留目录，留空则使用默认 ./scripts。
+	ScriptDir string `yaml:"script_dir"`
 }
 
 // DebugConfig 调试选项配置。
@@ -233,6 +253,15 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Sandbox.MaxOutputBytes == 0 {
 		c.Sandbox.MaxOutputBytes = DefaultMaxOutputBytes
+	}
+	if c.Sandbox.PidsLimit == 0 {
+		c.Sandbox.PidsLimit = DefaultSandboxPidsLimit
+	}
+	if c.Sandbox.KeepScripts == 0 {
+		c.Sandbox.KeepScripts = DefaultSandboxKeepScripts
+	}
+	if c.Sandbox.ScriptDir == "" {
+		c.Sandbox.ScriptDir = DefaultScriptDir
 	}
 	if c.Log.Dir == "" {
 		c.Log.Dir = DefaultLogDir

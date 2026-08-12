@@ -19,12 +19,15 @@ retry:
   max_attempts: 1
   initial_backoff: 500ms
 
-sandbox:                        # M6 使用，预留配置
-  docker_image: nl2chart-python:latest
+sandbox:                        # Python 沙箱脚本执行功能；依赖白名单见 docker/python-sandbox/requirements.txt；数据源统一复用 datasource 只读账号（密码仅环境变量注入，不落配置/日志）
+  enabled: true
+  docker_image: nl2chart-python:3.12
+  network: ""                   # 空=默认网络（沙箱可连库取数）；填 internal 时仅同网络内容器互通、禁止外网，DB 需同网
   memory_limit: 512m
   cpu_limit: 1
   timeout: 60s
   max_output_bytes: 1048576
+  keep_scripts: 20              # 宿主留痕脚本保留最近 N 次，超限自动清理
 
 log:                            # 按类别分文件输出：llm/sql/session 各一个 + all 汇总
   dir: ./logs

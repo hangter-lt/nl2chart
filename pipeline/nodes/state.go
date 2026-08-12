@@ -24,6 +24,13 @@ type State struct {
 	SQL             string                  `json:"sql,omitempty"`              // SQL nl2sql 节点生成的 SQL 语句。
 	Reason          string                  `json:"reason,omitempty"`           // Reason 生成 SQL 时的理由说明。
 	SqlAttempts     int                     `json:"sql_attempts,omitempty"`     // SqlAttempts 生成 SQL 实际尝试次数（含首次）。
+	Mode            string                  `json:"mode,omitempty"`             // Mode 请求复杂度路由结果：sql（简单，走 nl2sql 链路）或 python（复杂，走沙箱脚本）。
+	Script          string                  `json:"script,omitempty"`           // Script gen_analysis 节点生成的 Python 脚本源码。
+	ScriptReason    string                  `json:"script_reason,omitempty"`    // ScriptReason 生成脚本或查询时的理由说明。
+	ScriptAttempts  int                     `json:"script_attempts,omitempty"`  // ScriptAttempts 生成脚本或查询实际尝试次数（含首次）。
+	ScriptFile      string                  `json:"script_file,omitempty"`      // ScriptFile 宿主留痕脚本文件名（沙箱执行后留存，审计用）。
+	ScriptQueries   []string                `json:"script_queries,omitempty"`   // ScriptQueries gen_queries 节点生成的只读 SELECT SQL 列表，供 fetch_data 节点取数。
+	ScriptInputData []byte                  `json:"-"`                          // ScriptInputData fetch_data 节点聚合的输入数据，不序列化持久化。
 	Result          *datasource.QueryResult `json:"result,omitempty"`           // Result SQL 执行得到的查询结果。
 }
 

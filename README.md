@@ -7,16 +7,25 @@
 `pipeline` 通过 `compose.NewGraph` 构建一张有向图，核心拓扑如下：
 
 ```
-                  ┌─────────────────────────────────────────────┐
-                  │               Graph: nl2chart               │
- query ──► to_state ──► clarify ──┬─ (clear) ──► nl2sql ──► execute ──► option_gen ──► option
-                                  │                              │
-                                  └─ (模糊) ──► to_clarification ─┘──► questions（交互补全后重入）
+                  ┌─────────────────────────────────────────────────────────────────────────────────────────┐
+                  │                              Graph: nl2chart                                            │
+ query ──► to_state ──► clarify ──┬─ (clear) ──► router ──┬─ sql ──► nl2sql ──► execute ──┐
+                                  │                       │                                │
+                                  │                       └─ python ──► gen_queries ──► fetch_data ──► gen_analysis ──► sandbox_exec ──┐
+                                  │                                                                                                      │
+                                  └─ (模糊) ──► to_clarification ──► questions（交互补全后重入）                                         │
+                                                                                                                                         │
+                                                               option_gen ──► option ◄───────────────────────────────────────────────────┘
 ```
 
 - `clarify`：判定问题是否明确（时间范围、筛选条件等是否缺失），缺失时返回澄清问题；
+- `router`：LLM 判定需求复杂度并写入 `mode`（`sql`/`python`），失败时按关键词规则兜底回退 `sql`；
 - `nl2sql`：结合数据库元数据生成 `SELECT`/`SHOW` 等只读 SQL；
 - `execute`：对 SQL 做白名单校验（防注入）后只读执行，截断超出行数；
+- `gen_queries`：为 `python` 分支生成一到多条只读 `SELECT` SQL，供 `fetch_data` 在沙箱外预取分析所需数据；
+- `fetch_data`：执行 `gen_queries` 生成的 SQL，将多结果集聚合为 JSON 写入 `State.ScriptInputData`；
+- `gen_analysis`：基于用户请求与 `fetch_data` 预取的查询结果，生成可在沙箱内做纯数据分析的 Python 脚本——标准库可任意 import、第三方依赖仅限 `docker/python-sandbox/requirements.txt` 白名单，脚本禁止 import 任何数据库驱动；
+- `sandbox_exec`：将 `fetch_data` 产出的输入数据注入沙箱，执行脚本并把结果归一化为 `QueryResult`；
 - `option_gen`：依据查询结果生成 ECharts option，并做结构校验。
 
 ## 目录结构
@@ -151,7 +160,15 @@ go run ./cmd/demo -c config.yaml "统计华东区的销售额"
 | `datasource.max_concurrency` | 并发上限 | `4` |
 | `retry.max_attempts` | 模型调用重试次数 | `1` |
 | `retry.initial_backoff` | 重试初始退避 | `500ms` |
-| `sandbox.*` | M6 沙箱执行预留 | — |
+| `sandbox.enabled` | 是否启用 Python 沙箱执行（关闭时 python 分支报「python 沙箱未配置」错误） | `false` |
+| `sandbox.docker_image` | 沙箱 Docker 镜像 | `nl2chart-python:3.12` |
+| `sandbox.network` | 网络模式：空=默认网络；`internal`=仅同网络内容器互通、禁止外网 | 空 |
+| `sandbox.memory_limit` | 容器内存上限（如 `512m`） | 空（不限制） |
+| `sandbox.cpu_limit` | 容器 CPU 配额（核数） | `0`（不限制） |
+| `sandbox.timeout` | 脚本执行超时，超时强杀容器 | `60s` |
+| `sandbox.max_output_bytes` | stdout 结果读取上限，超限截断报错 | `1048576` |
+| `sandbox.pids_limit` | 容器 PID 数量上限 | `64` |
+| `sandbox.keep_scripts` | 宿主留痕脚本保留最近次数，超限自动清理 | `20` |
 | `log.dir` | 日志输出目录，按类别分文件写入 | `./logs` |
 | `log.level` | 日志级别：`debug`/`info`/`warn`/`error` | `info` |
 | `log.console` | 是否同时把日志镜像到控制台（stderr） | `false` |
@@ -160,6 +177,25 @@ go run ./cmd/demo -c config.yaml "统计华东区的销售额"
 | `debug.devops.enable` | 是否启用 Eino Dev 可视化调试服务 | `false` |
 | `debug.devops.ip` | Eino Dev 调试服务监听地址 | `127.0.0.1` |
 | `debug.devops.port` | Eino Dev 调试服务监听端口 | `52538` |
+
+## 沙箱脚本执行（M6）
+
+相关性、聚类、回归、滚动平均/移动平均、透视、主成分、异常检测等复杂分析需求用单条 SQL 难以表达或无法实现。`router` 节点由 LLM 判定需求复杂度并分流：**简单需求走 `sql`**（`router → nl2sql → execute`，与改造前行为一致）；**复杂需求走 `python`**（`router → gen_queries → fetch_data → gen_analysis → sandbox_exec`），两路汇合到 `option_gen` 出图，`option_gen` 不感知数据来源。LLM 分类失败时按复杂度关键词兜底，仍失败则回退 `sql` 分支，不阻断主链路。
+
+### 依赖白名单
+
+`gen_analysis` 节点生成脚本时，**Python 标准库（内置依赖，如 `json`/`os`/`sys`/`statistics`/`collections`/`io`/`re`/`datetime`/`math` 等）可任意 import**；**第三方数据分析依赖仅限 `docker/python-sandbox/requirements.txt` 白名单**中的包（`numpy`/`pandas`/`scipy`/`scikit-learn`/`statsmodels`/`openpyxl` 等）。数据库驱动（`sqlalchemy`/`pymysql`/`psycopg2`/`oracledb`/`clickhouse_connect` 等）即使存在于镜像中，也**禁止在分析脚本中 import**；生成后对脚本 import 语句做静态检查，目标模块不在标准库或数据分析白名单内则拒绝并重试。同时拒绝子进程/系统命令调用（`os.system`/`os.popen`/`subprocess`/`shutil`），禁止安装依赖、写盘与交互输入。
+
+### 安全策略
+
+- **数据获取在主链路完成**：`gen_queries` 输出多条只读 `SELECT` SQL，由 `fetch_data` 使用系统 `datasource` 只读账号在沙箱外执行并聚合结果，再把 JSON 数据注入沙箱；脚本不再连接数据库，沙箱内不暴露任何连接凭据。
+- **容器加固**：`docker run --rm -i --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --pids-limit <n>`，并按 `sandbox.memory_limit`/`sandbox.cpu_limit` 限制资源；镜像内无 shell/pip 等网络工具，脚本无法安装依赖或作为网络跳板。
+- **网络约束**：脚本无需连接数据库，`sandbox.network=internal` 等网络策略可进一步收紧。
+- **脚本留痕**：脚本写入宿主文件，命名 `script_<unixnano>_<rand>.py`（时间戳 + 随机后缀，防并发/重复覆盖），文件名写入 `State.ScriptFile` 供审计；按 `sandbox.keep_scripts` 保留最近 N 次，超限自动清理。
+
+### 执行契约
+
+脚本**只将结果 JSON 写到 stdout**（`{"columns": [...], "rows": [[...]], "types"?: [...]}`，`types` 缺省时按值推断 number/string/boolean/time），**日志与调试信息写 stderr**，退出码 `0`=成功 / 非 `0`=失败。`sandbox_exec` 节点把 stdout JSON 归一化为 `QueryResult` 写入 `State.Result`；超时与输出超限均返回明确错误（含 stderr 摘要）。沙箱未配置（`sandbox.enabled=false` 或 `sandbox.docker_image` 为空）时 python 分支返回「python 沙箱未配置」错误，不静默走 sql 分支。
 
 ## 日志分类输出
 
@@ -308,4 +344,4 @@ go build ./... && go test ./...
 - M3 数据库元数据与查询 —— ✅
 - M4 图编排与节点 —— ✅
 - M5 回调可观测、示例数据、冒烟测试、README —— ✅
-- M6 沙箱执行（预留配置）—— 待办
+- M6 沙箱脚本执行（Router 复杂度分流 + gen_queries 查询生成 + gen_analysis 脚本生成 + Docker 沙箱执行）—— ✅

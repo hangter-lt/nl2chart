@@ -107,6 +107,15 @@ model:
 	if cfg.Sandbox.MaxOutputBytes != DefaultMaxOutputBytes {
 		t.Errorf("max_output_bytes = %d, want %d", cfg.Sandbox.MaxOutputBytes, DefaultMaxOutputBytes)
 	}
+	if cfg.Sandbox.PidsLimit != DefaultSandboxPidsLimit {
+		t.Errorf("pids_limit = %d, want %d", cfg.Sandbox.PidsLimit, DefaultSandboxPidsLimit)
+	}
+	if cfg.Sandbox.KeepScripts != DefaultSandboxKeepScripts {
+		t.Errorf("keep_scripts = %d, want %d", cfg.Sandbox.KeepScripts, DefaultSandboxKeepScripts)
+	}
+	if cfg.Sandbox.ScriptDir != DefaultScriptDir {
+		t.Errorf("script_dir = %q, want %q", cfg.Sandbox.ScriptDir, DefaultScriptDir)
+	}
 	if cfg.Log.Dir != DefaultLogDir {
 		t.Errorf("log dir = %q, want %q", cfg.Log.Dir, DefaultLogDir)
 	}
@@ -133,6 +142,40 @@ model:
 	// SampleCategories 默认 nil（未设置，使用时按 true 处理）
 	if cfg.Datasource.MetaCache.SampleCategories != nil {
 		t.Errorf("meta_cache sample_categories = %v, want nil", *cfg.Datasource.MetaCache.SampleCategories)
+	}
+}
+
+// TestLoadSandboxConfig 验证 sandbox 配置节可被显式覆盖
+func TestLoadSandboxConfig(t *testing.T) {
+	path := writeTempConfig(t, `
+model:
+  api_key: fake-key
+  base_url: https://api.example.com
+sandbox:
+  enabled: true
+  docker_image: nl2chart-python:3.12
+  network: internal
+  pids_limit: 128
+  keep_scripts: 10
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.Sandbox.Enabled {
+		t.Error("sandbox enabled should be true")
+	}
+	if cfg.Sandbox.DockerImage != "nl2chart-python:3.12" {
+		t.Errorf("sandbox docker_image = %q, want %q", cfg.Sandbox.DockerImage, "nl2chart-python:3.12")
+	}
+	if cfg.Sandbox.Network != "internal" {
+		t.Errorf("sandbox network = %q, want %q", cfg.Sandbox.Network, "internal")
+	}
+	if cfg.Sandbox.PidsLimit != 128 {
+		t.Errorf("sandbox pids_limit = %d, want 128", cfg.Sandbox.PidsLimit)
+	}
+	if cfg.Sandbox.KeepScripts != 10 {
+		t.Errorf("sandbox keep_scripts = %d, want 10", cfg.Sandbox.KeepScripts)
 	}
 }
 

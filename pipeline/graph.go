@@ -2,10 +2,13 @@
 //
 // 数据流如下：to_state（把 Query 转为内部 State）→ clarify（意图澄清，
 // 判断请求是否足够清晰）→ 分支（根据 st.Clear 分流）→ 清晰时走
-// router → nl2sql（生成 SQL）→ execute（执行查询）→ option_gen
-// （生成 ECharts 配置）→ 输出；不清晰时走 to_clarification，直接返回
-// 澄清问题。其中 router 为占位节点，为后续接入 Docker 沙箱执行路由
-// 预留扩展点。
+// router（LLM 判断需求复杂度并写入 st.Mode）→ 再按 mode 分支：
+// sql（简单需求）走 nl2sql（生成 SQL）→ execute（执行查询）→ option_gen
+// （生成 ECharts 配置）→ 输出；python（复杂需求）走 gen_queries（生成
+// 取数 SQL）→ fetch_data（执行 SQL 并将结果聚合为输入数据）→ gen_analysis
+// （生成纯分析 Python 脚本）→ sandbox_exec（沙箱执行，结果归一化为
+// QueryResult）→ option_gen → 输出；不清晰时走 to_clarification，直接返回
+// 澄清问题。
 package pipeline
 
 import (
@@ -22,15 +25,17 @@ import (
 	"nl2chart/datasource"
 	"nl2chart/logging"
 	"nl2chart/pipeline/nodes"
+	"nl2chart/sandbox"
 )
 
 // Dependencies 携带可选的外部注入组件。当某个字段为 nil 时，会基于 cfg
 // 自行构建（数据源未配置时则省略对应组件）。
 type Dependencies struct {
-	ChatModel    model.BaseChatModel
-	MetaProvider datasource.MetaProvider
-	Executor     datasource.Executor
-	MetaCache    datasource.MetaCache // 可选，未注入时基于 MetaProvider 自动构造
+	ChatModel       model.BaseChatModel
+	MetaProvider    datasource.MetaProvider
+	Executor        datasource.Executor
+	MetaCache       datasource.MetaCache    // 可选，未注入时基于 MetaProvider 自动构造
+	SandboxExecutor sandbox.SandboxExecutor // 可选，未注入且 sandbox.enabled 时基于配置自动构造
 }
 
 // New 基于配置构建并编译整条 NL2Chart 数据流水线，返回可调用的 Eino 图。
@@ -112,13 +117,56 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies) (co
 		return nil, err
 	}
 
-	// 数据源执行器可选：未配置时 execute 保持为 nil，运行时返回明确错误。
+	// 路由节点：LLM 判断需求复杂度（mode ∈ sql/python），替换历史占位透传。
+	router, err := nodes.NewRouter(ctx, cfg, metaCache, deps.ChatModel)
+	if err != nil {
+		return nil, err
+	}
+	// 查询生成节点：为 python 分支生成沙箱外执行的只读 SELECT SQL。
+	genQueries, err := nodes.NewGenQueries(ctx, cfg, metaCache, deps.ChatModel)
+	if err != nil {
+		return nil, err
+	}
+	// 分析脚本生成节点：基于查询结果生成可在沙箱内做纯数据分析的 Python 脚本。
+	genAnalysis, err := nodes.NewGenAnalysis(ctx, cfg, metaCache, deps.ChatModel)
+	if err != nil {
+		return nil, err
+	}
+
+	// 沙箱执行器解析：显式注入的 SandboxExecutor 优先；未注入且
+	// sandbox.enabled 时按配置构建 DockerSandbox；两者皆缺时保持 nil，
+	// python 分支运行时返回明确错误（不静默走 sql 分支）。
+	var sandboxExec *nodes.SandboxExecNode
+	if deps.SandboxExecutor != nil {
+		sandboxExec, err = nodes.NewSandboxExec(deps.SandboxExecutor)
+		if err != nil {
+			return nil, err
+		}
+	} else if cfg.Sandbox.Enabled {
+		sandboxExec, err = nodes.NewSandboxExec(sandbox.NewDockerSandbox(&cfg.Sandbox, &cfg.Datasource))
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	// 数据源执行器：SQL 分支的 execute 节点与 python 分支的 fetch_data 节点
+	// 都依赖它；未配置时直接返回明确错误，避免运行时才暴露缺少数据源。
 	var execute *nodes.ExecuteNode
 	if exec != nil {
 		execute, err = nodes.NewExecute(exec)
 		if err != nil {
 			return nil, err
 		}
+	}
+
+	// python 分支需要在沙箱外执行 gen_queries 生成的只读 SQL 并聚合结果，
+	// 因此必须提供 datasource.Executor；未配置时直接返回明确错误。
+	if exec == nil {
+		return nil, errors.New("pipeline: datasource is required for python branch (datasource.dsn is empty)")
+	}
+	fetchData, err := nodes.NewFetchData(exec)
+	if err != nil {
+		return nil, fmt.Errorf("pipeline: create fetch_data node: %w", err)
 	}
 
 	// to_state：把外部 Query 转换为图内流转使用的 State，并校验请求非空、
@@ -154,20 +202,38 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies) (co
 		return st, nil
 	})
 
-	// router：占位节点，目前原样透传 State；为后续接入 Docker 沙箱，
-	// 由路由策略决定 SQL 在哪个执行环境运行预留扩展点。
+	// router：由 LLM 判断请求复杂度并把 mode（sql/python）写入 State，
+	// 供后续分支按 mode 分流到 SQL 查询链路或 Python 沙箱链路。
 	routerLambda := compose.InvokableLambda(func(ctx context.Context, st *nodes.State) (*nodes.State, error) {
+		if _, err := router.Invoke(ctx, st); err != nil {
+			return nil, err
+		}
+		slog.Info("session router",
+			slog.String("category", logging.CategorySession),
+			slog.String("node", "router"),
+			slog.String("mode", st.Mode),
+			slog.String("reason", st.Reason),
+		)
 		return st, nil
 	})
 
-	// 分流条件：意图清晰（st.Clear）走 router→nl2sql 主链路，
-	// 否则走 to_clarification 直接向用户返回澄清问题。
+	// 分流条件一：意图清晰（st.Clear）走 router 主链路，否则走
+	// to_clarification 直接向用户返回澄清问题。
 	branch := compose.NewGraphBranch(func(ctx context.Context, st *nodes.State) (string, error) {
 		if st.Clear {
 			return "router", nil
 		}
 		return "to_clarification", nil
 	}, map[string]bool{"router": true, "to_clarification": true})
+
+	// 分流条件二：router 按 st.Mode 分流——python 走 gen_queries 沙箱链路，
+	// 其余（含空与 sql）走 nl2sql 现有链路。
+	routerBranch := compose.NewGraphBranch(func(ctx context.Context, st *nodes.State) (string, error) {
+		if st.Mode == nodes.ModePython {
+			return "gen_queries", nil
+		}
+		return "nl2sql", nil
+	}, map[string]bool{"gen_queries": true, "nl2sql": true})
 
 	// 澄清出口：把 clarify 产出的问题列表包装为澄清类型的输出。
 	toClarification := compose.InvokableLambda(func(ctx context.Context, st *nodes.State) (*PipelineOutput, error) {
@@ -211,6 +277,72 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies) (co
 		return st, nil
 	})
 
+	// gen_queries：为 python 分支生成一到多条只读 SELECT SQL，供 fetch_data
+	// 预取输入数据。
+	genQueriesLambda := compose.InvokableLambda(func(ctx context.Context, st *nodes.State) (*nodes.State, error) {
+		if _, err := genQueries.Invoke(ctx, st); err != nil {
+			return nil, err
+		}
+		slog.Info("session gen_queries",
+			slog.String("category", logging.CategorySession),
+			slog.String("node", "gen_queries"),
+			slog.String("script_reason", st.ScriptReason),
+			slog.Int("attempts", st.ScriptAttempts),
+			slog.Int("queries", len(st.ScriptQueries)),
+		)
+		return st, nil
+	})
+
+	// fetch_data：执行 gen_queries 生成的只读 SQL，将多结果集聚合为 JSON 后
+	// 写入 State.ScriptInputData，供 gen_analysis 生成脚本时使用。
+	fetchDataLambda := compose.InvokableLambda(func(ctx context.Context, st *nodes.State) (*nodes.State, error) {
+		if _, err := fetchData.Invoke(ctx, st); err != nil {
+			return nil, err
+		}
+		slog.Info("session fetch_data",
+			slog.String("category", logging.CategorySession),
+			slog.String("node", "fetch_data"),
+			slog.Int("queries", len(st.ScriptQueries)),
+			slog.Int("data_bytes", len(st.ScriptInputData)),
+		)
+		return st, nil
+	})
+
+	// gen_analysis：基于用户请求与 fetch_data 预取的查询结果，生成可在沙箱内
+	// 做纯数据分析的 Python 脚本。
+	genAnalysisLambda := compose.InvokableLambda(func(ctx context.Context, st *nodes.State) (*nodes.State, error) {
+		if _, err := genAnalysis.Invoke(ctx, st); err != nil {
+			return nil, err
+		}
+		slog.Info("session gen_analysis",
+			slog.String("category", logging.CategorySession),
+			slog.String("node", "gen_analysis"),
+			slog.String("script_reason", st.ScriptReason),
+			slog.Int("attempts", st.ScriptAttempts),
+		)
+		return st, nil
+	})
+
+	// sandbox_exec：在沙箱中执行生成的脚本并把结果归一化为 QueryResult。
+	// 沙箱未配置（执行器缺失或 sandbox.docker_image 为空）时返回明确错误，
+	// 不静默走 sql 分支。
+	sandboxExecLambda := compose.InvokableLambda(func(ctx context.Context, st *nodes.State) (*nodes.State, error) {
+		if sandboxExec == nil || cfg.Sandbox.DockerImage == "" {
+			return nil, errors.New("python 沙箱未配置（sandbox.docker_image 为空或 sandbox.enabled=false）")
+		}
+		if _, err := sandboxExec.Invoke(ctx, st); err != nil {
+			return nil, err
+		}
+		slog.Info("session sandbox_exec",
+			slog.String("category", logging.CategorySession),
+			slog.String("node", "sandbox_exec"),
+			slog.String("script_file", st.ScriptFile),
+			slog.Int("rows", len(st.Result.Rows)),
+			slog.Int64("total_count", st.Result.TotalCount),
+		)
+		return st, nil
+	})
+
 	// option_gen：根据查询结果生成 ECharts 配置，并包装为选项类型的输出。
 	optionGenLambda := compose.InvokableLambda(func(ctx context.Context, st *nodes.State) (*PipelineOutput, error) {
 		opt, err := optionGen.Invoke(ctx, st)
@@ -238,6 +370,10 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies) (co
 		{key: "to_state", node: toState},
 		{key: "clarify", node: clarifyLambda},
 		{key: "router", node: routerLambda},
+		{key: "gen_queries", node: genQueriesLambda},
+		{key: "fetch_data", node: fetchDataLambda},
+		{key: "gen_analysis", node: genAnalysisLambda},
+		{key: "sandbox_exec", node: sandboxExecLambda},
 		{key: "nl2sql", node: nl2sqlLambda},
 		{key: "execute", node: executeLambda},
 		{key: "option_gen", node: optionGenLambda},
@@ -249,8 +385,10 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies) (co
 	}
 
 	// 连接各节点：主链路 START→to_state→clarify，再经 clarify 上的分支按
-	// 意图清晰度分流；清晰时走 router→nl2sql→execute→option_gen→END，
-	// 不清晰时走 to_clarification→END。
+	// 意图清晰度分流；清晰时走 router，不清晰时走 to_clarification→END。
+	// router 再按 mode 分流：sql 走 nl2sql→execute→option_gen→END（现有链路
+	// 不变），python 走 gen_queries→fetch_data→gen_analysis→sandbox_exec→
+	// option_gen→END，两路汇合到 option_gen。
 	if err := g.AddEdge(compose.START, "to_state"); err != nil {
 		return nil, fmt.Errorf("pipeline: add edge START->to_state: %w", err)
 	}
@@ -260,14 +398,26 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies) (co
 	if err := g.AddBranch("clarify", branch); err != nil {
 		return nil, fmt.Errorf("pipeline: add branch from clarify: %w", err)
 	}
-	if err := g.AddEdge("router", "nl2sql"); err != nil {
-		return nil, fmt.Errorf("pipeline: add edge router->nl2sql: %w", err)
+	if err := g.AddBranch("router", routerBranch); err != nil {
+		return nil, fmt.Errorf("pipeline: add branch from router: %w", err)
+	}
+	if err := g.AddEdge("gen_queries", "fetch_data"); err != nil {
+		return nil, fmt.Errorf("pipeline: add edge gen_queries->fetch_data: %w", err)
+	}
+	if err := g.AddEdge("fetch_data", "gen_analysis"); err != nil {
+		return nil, fmt.Errorf("pipeline: add edge fetch_data->gen_analysis: %w", err)
+	}
+	if err := g.AddEdge("gen_analysis", "sandbox_exec"); err != nil {
+		return nil, fmt.Errorf("pipeline: add edge gen_analysis->sandbox_exec: %w", err)
 	}
 	if err := g.AddEdge("nl2sql", "execute"); err != nil {
 		return nil, fmt.Errorf("pipeline: add edge nl2sql->execute: %w", err)
 	}
 	if err := g.AddEdge("execute", "option_gen"); err != nil {
 		return nil, fmt.Errorf("pipeline: add edge execute->option_gen: %w", err)
+	}
+	if err := g.AddEdge("sandbox_exec", "option_gen"); err != nil {
+		return nil, fmt.Errorf("pipeline: add edge sandbox_exec->option_gen: %w", err)
 	}
 	if err := g.AddEdge("option_gen", compose.END); err != nil {
 		return nil, fmt.Errorf("pipeline: add edge option_gen->END: %w", err)

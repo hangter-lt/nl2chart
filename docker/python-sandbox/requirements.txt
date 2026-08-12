@@ -1,0 +1,25 @@
+# Python 沙箱数据分析镜像 — 依赖锁定
+# 解析环境: Python 3.12.13 (python:3.12.13-slim-bookworm@sha256:4766d8b510c428e595d74b9cc5bbb2fae8e26316fffb4adc89908d79aacd58a2)
+# 全部为精确版本 (==), 无浮动版本
+# 沙箱仅做数据分析, 不内置任何数据库驱动; 运行时强制断网 (--network none), 无法连接数据库
+
+# ---- 数据分析核心依赖 ----
+numpy==2.5.2
+pandas==3.0.5
+scipy==1.18.0
+scikit-learn==1.9.0
+statsmodels==0.14.6
+openpyxl==3.1.5
+pyarrow==25.0.1
+tzdata==2026.3
+
+# ---- 传递依赖 (pip freeze 完整锁定, 不含任何数据库驱动) ----
+et_xmlfile==2.0.0
+joblib==1.5.3
+narwhals==2.24.0
+packaging==26.3
+patsy==1.0.2
+python-dateutil==2.9.0.post0
+six==1.17.0
+threadpoolctl==3.6.0
+typing_extensions==4.16.0

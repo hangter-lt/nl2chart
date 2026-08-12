@@ -2,6 +2,8 @@ package nodes
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -57,5 +59,38 @@ func TestStateFields(t *testing.T) {
 	}
 	if len(st.CandidateTables) != 2 || st.CandidateTables[0] != "sales" || st.CandidateTables[1] != "orders" {
 		t.Errorf("unexpected CandidateTables: %+v", st.CandidateTables)
+	}
+}
+
+// TestStateJSONSerialization 验证 State 新增字段不影响现有 JSON 契约：
+// ScriptQueries 正常序列化，ScriptInputData 因 json:"-" 被排除。
+func TestStateJSONSerialization(t *testing.T) {
+	st := &State{
+		NL:              "统计销售额",
+		ScriptQueries:   []string{"SELECT 1", "SELECT 2"},
+		ScriptInputData: []byte(`{"rows":[]}`),
+	}
+	data, err := json.Marshal(st)
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	str := string(data)
+	if !strings.Contains(str, `"script_queries":`) {
+		t.Errorf("JSON should contain script_queries, got %s", str)
+	}
+	if strings.Contains(str, "ScriptInputData") || strings.Contains(str, `"rows":[]`) {
+		t.Errorf("ScriptInputData should not appear in JSON, got %s", str)
+	}
+
+	// 反序列化后 ScriptQueries 应被恢复，ScriptInputData 保持零值。
+	var parsed State
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
+	if len(parsed.ScriptQueries) != 2 || parsed.ScriptQueries[0] != "SELECT 1" {
+		t.Errorf("ScriptQueries after unmarshal = %v", parsed.ScriptQueries)
+	}
+	if len(parsed.ScriptInputData) != 0 {
+		t.Errorf("ScriptInputData after unmarshal = %q, want empty", parsed.ScriptInputData)
 	}
 }
