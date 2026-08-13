@@ -443,3 +443,68 @@ func TestAgentClarification(t *testing.T) {
 		t.Errorf("agent model calls = %d, want >= 2 (tool_call round then final round)", agentModel.calls())
 	}
 }
+
+// TestAgentMultiTurnAbandonClarification 集成验证用户忽略澄清问题直接换话题：
+// "算了，统计华南区销售额"不会被当作对旧问题的回答，中间件按新请求透传，
+// pipeline 收到的是华南区新请求而非被污染的旧请求上下文。
+func TestAgentMultiTurnAbandonClarification(t *testing.T) {
+	agentModel := &agentFakeModel{
+		script: []*schema.Message{
+			// 第 1 次调用：第一段发起华东区请求
+			{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "call_1",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "nl2chart",
+						Arguments: `{"nl":"统计华东区销售额"}`,
+					},
+				}},
+			},
+			// 第 2 次调用：把工具返回的澄清问题转发给用户
+			schema.AssistantMessage("需要你补充：请选择时间范围、请选择分组维度", nil),
+			// 第 3 次调用：用户放弃澄清换话题，模型按新请求构造工具参数
+			{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "call_2",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "nl2chart",
+						Arguments: `{"nl":"统计华南区销售额"}`,
+					},
+				}},
+			},
+			// 第 4 次调用：总结新请求图表要点
+			schema.AssistantMessage("已为你生成华南区销售额图表", nil),
+		},
+	}
+	pipelineModel := &pipelineFakeModel{
+		clarifyJSON:   `{"clear": false, "questions": ["请选择时间范围：近6个月或近1年？", "请选择分组维度：区域或产品？"], "candidate_tables": ["sales"]}`,
+		clearKeywords: []string{"华南区"},
+	}
+	ag := buildAgent(t, agentModel, pipelineModel)
+	runner := adk.NewRunner(context.Background(), adk.RunnerConfig{Agent: ag})
+
+	// 第一轮：华东区请求，pipeline 返回澄清问题
+	var allMessages []*schema.Message
+	allMessages = append(allMessages, schema.UserMessage("统计华东区销售额"))
+	allMessages = roundMessages(t, runner.Run(context.Background(), allMessages), allMessages)
+
+	// 第二轮：用户放弃澄清直接换话题；中间件不得把该消息记为澄清回答
+	allMessages = append(allMessages, schema.UserMessage("算了，统计华南区销售额"))
+	_ = roundMessages(t, runner.Run(context.Background(), allMessages), allMessages)
+
+	// 第二轮 pipeline 澄清节点输入（调用序号 1）应只含华南区新请求
+	if !pipelineModel.inputsContain(1, "统计华南区销售额") {
+		t.Errorf("round-2 clarify input should carry the new request NL")
+	}
+	if !pipelineModel.inputsLack(1, "华东区") {
+		t.Errorf("round-2 clarify input should not carry the abandoned request context")
+	}
+	// 新请求直接收敛并走到图表生成链路
+	if !pipelineModel.hit("option_gen") {
+		t.Error("expected option_gen (数据可视化专家) branch invoked after abandoning clarification")
+	}
+}

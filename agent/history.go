@@ -106,7 +106,8 @@ func stripHistory(argsJSON string) (string, error) {
 
 // buildConversation 按请求段遍历会话消息，提取当前段的首条用户请求与澄清问答
 // 历史。段边界为工具结果消息 kind=option（图表产出）；段内 tool 消息含 questions
-// 时，紧随其后的用户消息视为对该澄清的回答。
+// 时，紧随其后的用户消息视为对该澄清的回答，除非该消息是放弃/换话题表述
+// （见 isAbandonMessage），此时整条消息按新请求处理、不记入问答历史。
 func buildConversation(messages []*schema.Message) conversationInfo {
 	var conv conversationInfo
 	pendingQ := ""
@@ -118,6 +119,13 @@ func buildConversation(messages []*schema.Message) conversationInfo {
 				continue
 			}
 			switch {
+			case pendingQ != "" && isAbandonMessage(content):
+				// 用户忽略澄清问题直接换话题（如"算了，统计华南区销售额"）：
+				// 不把该消息记为澄清回答，清除 pendingQ 并重置段上下文，
+				// 去语气词后的内容作为新请求开启新段。
+				pendingQ = ""
+				conv.hist = nil
+				conv.firstUser = stripAbandonMarker(content)
 			case pendingQ != "":
 				conv.hist = append(conv.hist, pipeline.QA{Question: pendingQ, Answer: content})
 				pendingQ = ""
@@ -148,6 +156,31 @@ func parseQuestions(content string) []string {
 		return nil
 	}
 	return out.Questions
+}
+
+// abandonMarkers 用户放弃当前澄清问题、直接换话题的语气词前缀。
+var abandonMarkers = []string{"算了", "换一个", "换个", "不用了", "不要了", "不问了"}
+
+// isAbandonMessage 判断用户消息是否以放弃/换话题语气词开头，用于区分
+// "对澄清问题的回答"与"忽略澄清问题直接换话题"。启发式无法覆盖所有表达，
+// 误判时 pipeline 会重新澄清兜底（多一轮问答）。
+func isAbandonMessage(content string) bool {
+	for _, marker := range abandonMarkers {
+		if strings.HasPrefix(content, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// stripAbandonMarker 去掉放弃/换话题语气词前缀，剩余内容作为新请求。
+func stripAbandonMarker(content string) string {
+	for _, marker := range abandonMarkers {
+		if strings.HasPrefix(content, marker) {
+			return strings.TrimLeft(strings.TrimPrefix(content, marker), " ，,、。！!？?")
+		}
+	}
+	return content
 }
 
 // toolKind 解析工具结果消息中的输出类型（option/clarification）。

@@ -64,6 +64,162 @@ func TestBuildConversation(t *testing.T) {
 	}
 }
 
+// abandonMessages 构造用户忽略澄清问题直接换话题的会话消息序列：
+// 华东区请求 → 澄清问题 → 用户"算了，统计华南区销售额" → 模型按新请求调用工具。
+func abandonMessages(toolArguments string) []*schema.Message {
+	return []*schema.Message{
+		schema.SystemMessage("你是 NL2Chart 数据分析助手"),
+		schema.UserMessage("统计华东区销售额"),
+		{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:   "call_1",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "nl2chart",
+					Arguments: `{"nl":"统计华东区销售额"}`,
+				},
+			}},
+		},
+		{Role: schema.Tool, Content: `{"kind":"clarification","questions":["请选择时间范围：近6个月或近1年？","请选择分组维度：区域或产品？"]}`},
+		schema.AssistantMessage("需要你补充：请选择时间范围、请选择分组维度", nil),
+		schema.UserMessage("算了，统计华南区销售额"),
+		{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:   "call_2",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "nl2chart",
+					Arguments: toolArguments,
+				},
+			}},
+		},
+	}
+}
+
+// TestIsAbandonMessage 验证放弃/换话题语气词启发式的判定结果。
+func TestIsAbandonMessage(t *testing.T) {
+	cases := []struct {
+		content string
+		want    bool
+	}{
+		{"算了，统计华南区销售额", true},
+		{"算了算了", true},
+		{"换个思路，统计华南区销售额", true},
+		{"换一个统计维度", true},
+		{"不用了，谢谢", true},
+		{"不要了", true},
+		{"不问了", true},
+		{"统计华南区销售额", false},
+		{"近6个月，按区域", false},
+		{"是的，就按这个来", false},
+	}
+	for _, c := range cases {
+		if got := isAbandonMessage(c.content); got != c.want {
+			t.Errorf("isAbandonMessage(%q) = %v, want %v", c.content, got, c.want)
+		}
+	}
+}
+
+// TestBuildConversationAbandonsPendingQuestion 验证用户忽略澄清问题直接换话题时，
+// 该消息不会作为对 pending 问题的回答记入历史，而是作为新请求开启新段。
+func TestBuildConversationAbandonsPendingQuestion(t *testing.T) {
+	conv := buildConversation(abandonMessages(`{"nl":"统计华南区销售额"}`))
+
+	if conv.firstUser != "统计华南区销售额" {
+		t.Errorf("firstUser = %q, want new request %q", conv.firstUser, "统计华南区销售额")
+	}
+	if len(conv.hist) != 0 {
+		t.Errorf("history length = %d, want 0 (abandon message must not be recorded as answer)", len(conv.hist))
+	}
+}
+
+// TestEnrichArgumentsAbandonmentStaysClean 验证放弃澄清换话题时工具参数保持干净：
+// nl 以模型为准（新请求），不被旧请求覆盖，也不携带旧澄清问答。
+func TestEnrichArgumentsAbandonmentStaysClean(t *testing.T) {
+	got, err := enrichArguments(abandonMessages(`{"nl":"统计华南区销售额"}`), `{"nl":"统计华南区销售额"}`)
+	if err != nil {
+		t.Fatalf("enrichArguments: %v", err)
+	}
+
+	var req chatRequest
+	if err := json.Unmarshal([]byte(got), &req); err != nil {
+		t.Fatalf("unmarshal rewritten arguments: %v", err)
+	}
+	if req.NL != "统计华南区销售额" {
+		t.Errorf("NL = %q, want new request kept %q", req.NL, "统计华南区销售额")
+	}
+	if len(req.History) != 0 {
+		t.Errorf("history = %+v, want empty after abandon", req.History)
+	}
+}
+
+// TestEnrichArgumentsAfterAbandonmentClarificationFollowUp 验证放弃换话题后，
+// 新请求再次触发澄清时，后续回答轮次的 firstUser 已重置为新请求，
+// 不会回退到被放弃的旧请求。
+func TestEnrichArgumentsAfterAbandonmentClarificationFollowUp(t *testing.T) {
+	msgs := []*schema.Message{
+		schema.SystemMessage("你是 NL2Chart 数据分析助手"),
+		schema.UserMessage("统计华东区销售额"),
+		{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:   "call_1",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "nl2chart",
+					Arguments: `{"nl":"统计华东区销售额"}`,
+				},
+			}},
+		},
+		{Role: schema.Tool, Content: `{"kind":"clarification","questions":["请选择时间范围：近6个月或近1年？"]}`},
+		schema.AssistantMessage("需要你补充：请选择时间范围", nil),
+		schema.UserMessage("算了，统计华南区销售额"),
+		{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:   "call_2",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "nl2chart",
+					Arguments: `{"nl":"统计华南区销售额"}`,
+				},
+			}},
+		},
+		{Role: schema.Tool, Content: `{"kind":"clarification","questions":["请选择统计周期"]}`},
+		schema.AssistantMessage("需要你补充：请选择统计周期", nil),
+		schema.UserMessage("近6个月"),
+		{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:   "call_3",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "nl2chart",
+					Arguments: `{"nl":"近6个月"}`,
+				},
+			}},
+		},
+	}
+
+	got, err := enrichArguments(msgs, `{"nl":"近6个月"}`)
+	if err != nil {
+		t.Fatalf("enrichArguments: %v", err)
+	}
+
+	var req chatRequest
+	if err := json.Unmarshal([]byte(got), &req); err != nil {
+		t.Fatalf("unmarshal rewritten arguments: %v", err)
+	}
+	if req.NL != "统计华南区销售额" {
+		t.Errorf("NL = %q, want follow-up of new request %q", req.NL, "统计华南区销售额")
+	}
+	if len(req.History) != 1 || req.History[0].Question != "请选择统计周期" || req.History[0].Answer != "近6个月" {
+		t.Errorf("history = %+v, want only the new request's clarification QA", req.History)
+	}
+}
+
 // TestBuildConversationSegments 验证请求分段：第一段以 kind=option 工具结果
 // 结束后，第二段的首条用户请求成为新的 firstUser，且不再携带第一段的澄清历史。
 func TestBuildConversationSegments(t *testing.T) {
