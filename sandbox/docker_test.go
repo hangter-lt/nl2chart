@@ -152,7 +152,7 @@ func TestBuildRunArgs(t *testing.T) {
 	}
 }
 
-// TestBuildRunArgsMinimal 验证未配置网络/内存/CPU/DSN 时参数的省略行为，
+// TestBuildRunArgsMinimal 验证最小配置（仅镜像与 PID 限制）时参数的省略行为，
 // 断网参数 --network none 始终存在；--rm 自动清理；挂载路径转为绝对+正斜杠。
 func TestBuildRunArgsMinimal(t *testing.T) {
 	s := &DockerSandbox{image: "img", pidsLimit: 64}
@@ -633,38 +633,6 @@ func TestExecuteTimeoutWithDocker(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "execute aborted") {
 		t.Errorf("timeout error should use 'execute aborted' format, got: %v", err)
-	}
-}
-
-// TestBuildRunArgsAlwaysNoNetwork 验证断网参数始终生效：无论 network 字段
-// 取值如何（空或 internal），buildRunArgs 均注入 --network none，
-// 配置项已不再影响容器网络。
-func TestBuildRunArgsAlwaysNoNetwork(t *testing.T) {
-	for _, net := range []string{"", "internal", "none"} {
-		s := &DockerSandbox{
-			image:     "img",
-			network:   net,
-			pidsLimit: 64,
-		}
-		args, err := s.buildRunArgs("nl2chart_c", t.TempDir())
-		if err != nil {
-			t.Fatalf("buildRunArgs(network=%q): %v", net, err)
-		}
-		found := false
-		for i := 0; i < len(args)-1; i++ {
-			if args[i] == "--network" && args[i+1] == "none" {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("network=%q: --network none pair missing in args: %v", net, args)
-		}
-		for _, a := range args {
-			if a == "internal" {
-				t.Errorf("network=%q: args must not contain internal, got %v", net, args)
-			}
-		}
 	}
 }
 

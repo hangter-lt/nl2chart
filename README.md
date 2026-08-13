@@ -187,7 +187,6 @@ go run ./cmd/demo -c config.yaml -agent
 | `retry.initial_backoff` | 重试初始退避 | `500ms` |
 | `sandbox.enabled` | 是否启用 Python 沙箱执行（关闭时 python 分支报「python 沙箱未配置」错误） | `false` |
 | `sandbox.docker_image` | 沙箱 Docker 镜像 | `nl2chart-python:3.12` |
-| `sandbox.network` | 网络模式：空=默认网络；`internal`=仅同网络内容器互通、禁止外网 | 空 |
 | `sandbox.memory_limit` | 容器内存上限（如 `512m`） | 空（不限制） |
 | `sandbox.cpu_limit` | 容器 CPU 配额（核数） | `0`（不限制） |
 | `sandbox.timeout` | 脚本执行超时，超时强杀容器 | `60s` |
@@ -214,7 +213,7 @@ go run ./cmd/demo -c config.yaml -agent
 
 - **数据获取在主链路完成**：`gen_queries` 输出多条只读 `SELECT` SQL，由 `fetch_data` 使用系统 `datasource` 只读账号在沙箱外执行并聚合结果，再把 JSON 数据注入沙箱；脚本不再连接数据库，沙箱内不暴露任何连接凭据。
 - **容器加固**：`docker run --rm -i --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --pids-limit <n>`，并按 `sandbox.memory_limit`/`sandbox.cpu_limit` 限制资源；镜像内无 shell/pip 等网络工具，脚本无法安装依赖或作为网络跳板。
-- **网络约束**：脚本无需连接数据库，`sandbox.network=internal` 等网络策略可进一步收紧。
+- **网络约束**：运行时强制 `--network none` 完全断网，脚本无法发起任何网络连接（含直连数据库端口）。
 - **脚本留痕**：脚本写入宿主文件，命名 `script_<unixnano>_<rand>.py`（时间戳 + 随机后缀，防并发/重复覆盖），文件名写入 `State.ScriptFile` 供审计；按 `sandbox.keep_scripts` 保留最近 N 次，超限自动清理。
 
 ### 执行契约

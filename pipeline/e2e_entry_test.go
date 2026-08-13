@@ -260,7 +260,7 @@ func e2eBuildRunnable(t *testing.T, ctx context.Context, scripts map[string]stri
 	cfg := &config.Config{
 		Model: config.ModelConfig{Provider: "openai-compatible", BaseURL: "http://127.0.0.1:0", APIKey: "e2e-fake", Name: "e2e", Temperature: 0.0},
 		Retry: config.RetryConfig{MaxAttempts: 0},
-		Sandbox: config.SandboxConfig{Enabled: true, DockerImage: "e2e-dummy", Timeout: 60000000000, PidsLimit: 64, KeepScripts: 20, Network: "", MaxOutputBytes: 1048576, MemoryLimit: "512m", CPULimit: 1},
+		Sandbox: config.SandboxConfig{Enabled: true, DockerImage: "e2e-dummy", Timeout: 60000000000, PidsLimit: 64, KeepScripts: 20, MaxOutputBytes: 1048576, MemoryLimit: "512m", CPULimit: 1},
 		Datasource: config.DatasourceConfig{DSN: "e2e_user:Super_Secret_PWD_99!@tcp(127.0.0.1:3306)/nl2chart_demo"},
 	}
 	// cfg.applyDefaults 是私有方法，e2eBuildRunnable 内所有字段已手动补齐

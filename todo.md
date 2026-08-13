@@ -32,9 +32,7 @@
 ### B. 沙箱断网改造遗留 — 来源：[documents/rebuild-sandbox-image-no-db.md](.trae/documents/rebuild-sandbox-image-no-db.md#L95-L99)
 > 镜像三件套 + `--network none` 已落地（`sandbox/docker.go`）；文档明确"项目级文档留给另一会话处理"。
 
-- [ ] **B-1 config.example.yaml 中 sandbox.network 注释已过时（P2）**
-  - [config.example.yaml](config.example.yaml#L25) 第 25 行仍写"空=默认网络（沙箱可连库取数）；填 internal 时…DB 需同网"，与实际"运行时强制 `--network none`"矛盾，会误导配置者。
-  - 需同步更新注释（`sandbox.network` 字段已失效、仅兼容占位），可一并检查 `config.go` 中该字段注释。
+- [x] ~~B-1 config.example.yaml 中 sandbox.network 注释已过时~~（后续决策：占位字段彻底移除，config.go 删除 Network 字段、config.example.yaml/README 删除 network 配置项，✅）
 
 - [x] ~~B-2 parseConnParams/formatConnParams 死代码清理~~（已核实无残留，✅）
 - [x] ~~B-3 根 README.md / TUTORIAL 数据库直连表述清理~~（已核实 README 已更新为"沙箱外取数、纯分析"表述，✅）
@@ -124,7 +122,11 @@
 
 ---
 
-## 五、维护约定（人机协作规则）
+## 五、灵机一现
+
+- [ ] 1. 根据已知表给出图建议
+
+## 六、维护约定（人机协作规则）
 
 1. **状态流转**：⬜ → 🔄（开工时）→ ✅（完成并验证后）；被其他决策取代的项标 🚫 并注明原因。
 2. **条目编号**：按章节字母编号（如 A-1、C-3），提交/PR 描述引用编号便于追踪。

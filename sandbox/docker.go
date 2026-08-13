@@ -43,9 +43,6 @@ const (
 type DockerSandbox struct {
 	// image 沙箱使用的 Docker 镜像。
 	image string
-	// network 网络模式：兼容占位字段（配置仍可读取），但沙箱仅做数据分析、
-	// 运行时已强制 --network none，此字段不再生效。
-	network string
 	// memoryLimit 容器内存上限（如 "512m"），空表示不限制。
 	memoryLimit string
 	// cpuLimit 容器 CPU 配额（核数），0 表示不限制。
@@ -74,7 +71,6 @@ func NewDockerSandbox(cfg *config.SandboxConfig, dscfg *config.DatasourceConfig)
 	s := &DockerSandbox{}
 	if cfg != nil {
 		s.image = cfg.DockerImage
-		s.network = cfg.Network
 		s.memoryLimit = cfg.MemoryLimit
 		s.cpuLimit = cfg.CPULimit
 		s.pidsLimit = cfg.PidsLimit

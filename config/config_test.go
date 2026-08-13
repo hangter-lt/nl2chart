@@ -154,7 +154,6 @@ model:
 sandbox:
   enabled: true
   docker_image: nl2chart-python:3.12
-  network: internal
   pids_limit: 128
   keep_scripts: 10
 `)
@@ -167,9 +166,6 @@ sandbox:
 	}
 	if cfg.Sandbox.DockerImage != "nl2chart-python:3.12" {
 		t.Errorf("sandbox docker_image = %q, want %q", cfg.Sandbox.DockerImage, "nl2chart-python:3.12")
-	}
-	if cfg.Sandbox.Network != "internal" {
-		t.Errorf("sandbox network = %q, want %q", cfg.Sandbox.Network, "internal")
 	}
 	if cfg.Sandbox.PidsLimit != 128 {
 		t.Errorf("sandbox pids_limit = %d, want 128", cfg.Sandbox.PidsLimit)

@@ -124,8 +124,6 @@ type SandboxConfig struct {
 	Enabled bool `yaml:"enabled"`
 	// DockerImage 沙箱使用的 Docker 镜像。
 	DockerImage string `yaml:"docker_image"`
-	// Network 沙箱网络模式，空字符串表示默认网络（沙箱可连库取数），可填 internal（仅同网络内容器互通、禁止外网）。
-	Network string `yaml:"network"`
 	// MemoryLimit 沙箱内存上限（如 "512m"）。
 	MemoryLimit string `yaml:"memory_limit"`
 	// CPULimit 沙箱 CPU 配额（核数）。
