@@ -424,7 +424,8 @@ func (n *ExecuteNode) Invoke(ctx context.Context, st *State) (*State, error) {
 
 ### 6.4 ECharts Option 生成节点（nodes/option_gen.go）
 
-- 系统提示词要求输出含 `type/title/xAxis/yAxis/series` 五要素的 option JSON，
+- 系统提示词要求输出含 `type/title/series` 必填要素的 option JSON；
+  bar / line / scatter / area 需含 `xAxis`/`yAxis`，pie / funnel / radar 可省略坐标轴；
   合法 `type`：bar / line / pie / scatter / funnel / radar / area；
 - 消息组装见 `buildOptionGenMessages`：系统提示 + 历史 + 请求 + 查询结果；
 - 用 `withRetry` 包住，校验通过 `opt.Validate()`（见 chart/option.go）；

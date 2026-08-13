@@ -18,6 +18,17 @@ func validOption(typ string) EChartsOption {
 	}
 }
 
+// axislessOption 构造一个不含坐标轴的无轴图表选项（饼图/漏斗图/雷达图语义）
+func axislessOption(typ string) EChartsOption {
+	return EChartsOption{
+		"type":  typ,
+		"title": map[string]any{"text": "sales"},
+		"series": []any{
+			map[string]any{"name": "sales", "type": typ, "data": []any{1, 2}},
+		},
+	}
+}
+
 // TestValidateValidOptions 验证所有支持的图表类型都能通过校验
 func TestValidateValidOptions(t *testing.T) {
 	for _, typ := range []string{TypeBar, TypeLine, TypePie, TypeScatter, TypeFunnel, TypeRadar, TypeArea} {
@@ -65,6 +76,59 @@ func TestValidateMissingRequiredFields(t *testing.T) {
 			t.Errorf("Validate() missing field %q should fail, got nil error", field)
 		} else if !strings.Contains(err.Error(), field) {
 			t.Errorf("Validate() missing field %q error should mention the field, got: %v", field, err)
+		}
+	}
+}
+
+// TestValidateAxisTypesRequireAxes 验证有轴类型（bar/line/scatter/area）
+// 缺少 xAxis/yAxis 时校验失败，且错误信息包含字段名
+func TestValidateAxisTypesRequireAxes(t *testing.T) {
+	for _, typ := range []string{TypeBar, TypeLine, TypeScatter, TypeArea} {
+		for _, field := range []string{"xAxis", "yAxis"} {
+			opt := validOption(typ)
+			delete(opt, field)
+			if err := opt.Validate(); err == nil {
+				t.Errorf("Validate() type %q missing %q should fail, got nil error", typ, field)
+			} else if !strings.Contains(err.Error(), field) {
+				t.Errorf("Validate() type %q missing %q error should mention the field, got: %v", typ, field, err)
+			}
+		}
+	}
+}
+
+// TestValidateAxislessTypesWithoutAxes 验证无轴类型（pie/funnel/radar）
+// 省略 xAxis/yAxis 时校验通过
+func TestValidateAxislessTypesWithoutAxes(t *testing.T) {
+	for _, typ := range []string{TypePie, TypeFunnel, TypeRadar} {
+		if err := axislessOption(typ).Validate(); err != nil {
+			t.Errorf("Validate() for axisless type %q without axes should be valid, got: %v", typ, err)
+		}
+	}
+}
+
+// TestValidateAxislessTypesWithAxes 验证无轴类型显式提供合法坐标轴时仍校验通过
+func TestValidateAxislessTypesWithAxes(t *testing.T) {
+	for _, typ := range []string{TypePie, TypeFunnel, TypeRadar} {
+		opt := axislessOption(typ)
+		opt["xAxis"] = map[string]any{"type": "category", "data": []any{"Jan", "Feb"}}
+		opt["yAxis"] = map[string]any{"type": "value"}
+		if err := opt.Validate(); err != nil {
+			t.Errorf("Validate() for axisless type %q with axes should be valid, got: %v", typ, err)
+		}
+	}
+}
+
+// TestValidateAxislessTypesInvalidAxes 验证无轴类型显式提供非法坐标轴时仍被拒绝
+func TestValidateAxislessTypesInvalidAxes(t *testing.T) {
+	for _, typ := range []string{TypePie, TypeFunnel, TypeRadar} {
+		for _, field := range []string{"xAxis", "yAxis"} {
+			for _, v := range []any{nil, "", 42, []any{}} {
+				opt := axislessOption(typ)
+				opt[field] = v
+				if err := opt.Validate(); err == nil {
+					t.Errorf("Validate() for axisless type %q with %s=%v should fail, got nil error", typ, field, v)
+				}
+			}
 		}
 	}
 }

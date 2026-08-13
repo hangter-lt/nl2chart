@@ -38,10 +38,19 @@ var validTypes = map[string]bool{
 }
 
 // requiredFields 是所有合法 option 必须包含的字段。
-var requiredFields = []string{"type", "title", "xAxis", "yAxis", "series"}
+var requiredFields = []string{"type", "title", "series"}
+
+// axisLessTypes 是语义上无需坐标轴的图表类型，xAxis/yAxis 可省略。
+var axisLessTypes = map[string]bool{
+	TypePie:    true,
+	TypeFunnel: true,
+	TypeRadar:  true,
+}
 
 // Validate 校验 option 的完整性：必需字段是否存在、图表类型是否受支持，
 // 以及 title/xAxis/yAxis/series 各字段的取值是否合法。
+// 饼图/漏斗图/雷达图等无轴类型可省略 xAxis/yAxis；其余类型必须包含，
+// 且任一类型显式提供坐标轴时其取值仍需合法。
 func (o EChartsOption) Validate() error {
 	if o == nil {
 		return errors.New("option is nil")
@@ -64,9 +73,18 @@ func (o EChartsOption) Validate() error {
 	if err := validateTitle(o["title"]); err != nil {
 		return err
 	}
+	if !axisLessTypes[chartType] {
+		for _, field := range []string{"xAxis", "yAxis"} {
+			if _, ok := o[field]; !ok {
+				return fmt.Errorf("option missing required field %q", field)
+			}
+		}
+	}
 	for _, field := range []string{"xAxis", "yAxis"} {
-		if err := validateAxis(field, o[field]); err != nil {
-			return err
+		if v, ok := o[field]; ok {
+			if err := validateAxis(field, v); err != nil {
+				return err
+			}
 		}
 	}
 	if err := validateSeries(o["series"]); err != nil {

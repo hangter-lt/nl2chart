@@ -7,6 +7,13 @@
 
 ---
 
+## 零、灵机一现（人工维护）
+
+- [ ] 1. 根据已知表给统计建议
+- [ ] 2. 支持输出表格
+- [ ] 3. SQL防超时，防内容过多
+
+
 ## 一、近期遗留优化（已实施方案的收尾项，改动小、收益明确）
 
 ### A. Agent 请求分段方案遗留 — 来源：[documents/AB-agent-request-segmentation.md](.trae/documents/AB-agent-request-segmentation.md#L208-L217)
@@ -17,9 +24,9 @@
   - 方向：仅当模型 nl 明显是片段（短/无重叠）时才回退；或模型携带完整 history 时信任其 nl。
   - 涉及：`agent/history.go` `enrichArguments`。
 
-- [ ] **A-2 饼图等无轴图表的坐标轴校验过严（P1）**
+- [x] **A-2 饼图等无轴图表的坐标轴校验过严（P1）**
   - `chart/option.go` 强制要求 `xAxis`/`yAxis` 非空（`requiredFields` 第 41 行、`validateAxis` 第 67 行），饼图语义上无需坐标轴，模型首次生成"无轴饼图"被拒，只能靠 `xAxis:{show:false}` 规避。
-  - 方向：对 pie/radar 等类型放宽校验（坐标轴可空），需配套校验规则与测试。
+  - 已实现：对 pie/funnel/radar 放宽校验（xAxis/yAxis 可省略，显式提供时仍校验取值），配套测试与 option_gen 提示词同步更新。
 
 - [ ] **A-3 原地修改上一张图（图表编辑/替换）（P2）**
   - "换成饼图"这类指令目前一律按"新段新图"处理（旧图保留、新增一张），不做原地修改。
@@ -28,16 +35,6 @@
 - [ ] **A-4 用户忽略澄清问题直接换话题的判定（P2）**
   - 用户如"算了，统计华南区销售额"，该消息会被当作对 pending 问题的回答记录进 QA，确定性解析无法区分"回答"与"放弃"。
   - 方向：LLM 判定或启发式（前缀"算了/换个"等）。
-
-### B. 沙箱断网改造遗留 — 来源：[documents/rebuild-sandbox-image-no-db.md](.trae/documents/rebuild-sandbox-image-no-db.md#L95-L99)
-> 镜像三件套 + `--network none` 已落地（`sandbox/docker.go`）；文档明确"项目级文档留给另一会话处理"。
-
-- [x] ~~B-1 config.example.yaml 中 sandbox.network 注释已过时~~（后续决策：占位字段彻底移除，config.go 删除 Network 字段、config.example.yaml/README 删除 network 配置项，✅）
-
-- [x] ~~B-2 parseConnParams/formatConnParams 死代码清理~~（已核实无残留，✅）
-- [x] ~~B-3 根 README.md / TUTORIAL 数据库直连表述清理~~（已核实 README 已更新为"沙箱外取数、纯分析"表述，✅）
-
----
 
 ## 二、已规划未实现（有现成设计文档，可直接开工）
 
@@ -52,7 +49,6 @@
 - [ ] C-6 `pipeline/nodes/option_gen.go` 固定注入 4 条 option 示例
 - [ ] C-7 单测 `pipeline/nodes/fewshot_test.go` + 回归（enable=false 时消息序列不变）
 
----
 
 ## 三、Backlog 未完成项（来源：[.trae/specs/tasks.md](.trae/specs/tasks.md#L46-L142)）
 
@@ -107,29 +103,3 @@
 
 ### N. B11 缓存（P3）
 - [ ] N-1 SQL 结果 / option 结果缓存（按问题 hash）
-
-### O. B9 多图/仪表盘（P3）
-- [ ] O-1 一次生成多个图表组合的契约设计
-
----
-
-## 四、文档/清单同步（P3，维护性）
-
-- [ ] 1. `.trae/specs/tasks.md` 中 B1-1 ~ B1-6 已实现但复选框未勾选（实现见 `specs/implement-sandbox-script-execution`、`specs/refactor-python-branch-data-injection`、`specs/build-python-sandbox-image`，均 ✅）
-- [ ] 2. `.trae/specs/tasks.md` 中 B12（沙箱自连只读库）已废弃：并入 B1 实现后又被"沙箱断网"安全决策取代（`documents/rebuild-sandbox-image-no-db.md`），建议标注 🚫
-- [ ] 3. `docker/python-sandbox/test/` 目录缺失：`build-python-sandbox-image` checklist 提到 smoke.py/input.json/db_smoke.py 等测试文件，当前仓库无该目录（仅更新描述、未创建文件）
-- [ ] 4. 根 `README.md` 里程碑列表中 M6/M7 状态可同步为已完成
-
----
-
-## 五、灵机一现
-
-- [ ] 1. 根据已知表给出图建议
-
-## 六、维护约定（人机协作规则）
-
-1. **状态流转**：⬜ → 🔄（开工时）→ ✅（完成并验证后）；被其他决策取代的项标 🚫 并注明原因。
-2. **条目编号**：按章节字母编号（如 A-1、C-3），提交/PR 描述引用编号便于追踪。
-3. **来源追溯**：每条目的来源文档路径必须保留，不得删除；文档计划落地后如无遗留可关闭对应条目。
-4. **验证要求**：Agent 完成条目前必须自证（`go build ./...` / `go vet ./...` / 相关 `go test` 通过），完成后勾选 ✅。
-5. **新增条目**：人可直接追加；Agent 发现新的优化项/缺陷时按本节规则新增并注明来源与发现时间。
