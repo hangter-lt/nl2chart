@@ -220,6 +220,104 @@ func TestEnrichArgumentsAfterAbandonmentClarificationFollowUp(t *testing.T) {
 	}
 }
 
+// rewrittenNLMessages 构造模型把段内请求改写合并成新 nl 的会话消息序列：
+// "统计今年的销售类别" → 澄清 → 用户回答 → 模型按改写后的完整请求调用工具
+// （对应 logs/llm_2026-08-13.log 第 8-9 行的实证场景）。
+func rewrittenNLMessages(toolArguments string) []*schema.Message {
+	return []*schema.Message{
+		schema.SystemMessage("你是 NL2Chart 数据分析助手"),
+		schema.UserMessage("统计今年的销售类别"),
+		{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:   "call_1",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "nl2chart",
+					Arguments: `{"nl":"统计今年的销售类别"}`,
+				},
+			}},
+		},
+		{Role: schema.Tool, Content: `{"kind":"clarification","questions":["请明确需要统计的指标，例如按销售类别统计销售额还是销售数量？","请确认'今年'是指当前自然年（2025年）吗？"]}`},
+		schema.AssistantMessage("在为您生成图表前，需要您补充两点：请明确需要统计的指标；请确认'今年'的时间范围", nil),
+		schema.UserMessage("按销售类别统计，2025年全年"),
+		{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:   "call_2",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "nl2chart",
+					Arguments: toolArguments,
+				},
+			}},
+		},
+	}
+}
+
+// TestOverlapRatio 验证公共字符占比计算：改写合并请求与原始请求重叠率高，
+// 纯回答片段与原始请求几乎无重叠。
+func TestOverlapRatio(t *testing.T) {
+	cases := []struct {
+		nl        string
+		firstUser string
+		want      float64
+	}{
+		{"统计2025年全年的销售类别", "统计今年的销售类别", 8.0 / 9.0},
+		{"近6个月，按区域", "统计华东区销售额", 1.0 / 8.0},
+		{"统计华东区销售额，近6个月，按区域", "统计华东区销售额", 1.0},
+	}
+	for _, c := range cases {
+		got := overlapRatio(c.nl, c.firstUser)
+		if got < c.want-1e-9 || got > c.want+1e-9 {
+			t.Errorf("overlapRatio(%q, %q) = %.4f, want %.4f", c.nl, c.firstUser, got, c.want)
+		}
+	}
+}
+
+// TestNeedNlFallback 验证 nl 回退判定：空/空白与纯回答片段需要回退，
+// 上下文改写合并出的完整请求予以保留。
+func TestNeedNlFallback(t *testing.T) {
+	cases := []struct {
+		nl        string
+		firstUser string
+		want      bool
+	}{
+		{"", "统计华东区销售额", true},
+		{"   ", "统计华东区销售额", true},
+		{"近6个月，按区域", "统计华东区销售额", true},
+		{"统计2025年全年的销售类别", "统计今年的销售类别", false},
+		{"统计华东区销售额，近6个月，按区域", "统计华东区销售额", false},
+	}
+	for _, c := range cases {
+		if got := needNlFallback(c.nl, c.firstUser); got != c.want {
+			t.Errorf("needNlFallback(%q, %q) = %v, want %v", c.nl, c.firstUser, got, c.want)
+		}
+	}
+}
+
+// TestEnrichArgumentsKeepsRewrittenMergedNL 验证模型把段内请求改写合并成新 nl
+// （不包含原始请求子串）时，好改写不会被回退（logs/llm_2026-08-13.log 回归）：
+// nl 保留改写结果，history 仍补全为段内澄清问答。
+func TestEnrichArgumentsKeepsRewrittenMergedNL(t *testing.T) {
+	msgs := rewrittenNLMessages(`{"nl":"统计2025年全年的销售类别"}`)
+	got, err := enrichArguments(msgs, `{"nl":"统计2025年全年的销售类别"}`)
+	if err != nil {
+		t.Fatalf("enrichArguments: %v", err)
+	}
+
+	var req chatRequest
+	if err := json.Unmarshal([]byte(got), &req); err != nil {
+		t.Fatalf("unmarshal rewritten arguments: %v", err)
+	}
+	if req.NL != "统计2025年全年的销售类别" {
+		t.Errorf("NL = %q, want merged rewrite kept %q", req.NL, "统计2025年全年的销售类别")
+	}
+	if len(req.History) != 1 || req.History[0].Answer != "按销售类别统计，2025年全年" {
+		t.Errorf("history = %+v, want one QA with the clarification answer", req.History)
+	}
+}
+
 // TestBuildConversationSegments 验证请求分段：第一段以 kind=option 工具结果
 // 结束后，第二段的首条用户请求成为新的 firstUser，且不再携带第一段的澄清历史。
 func TestBuildConversationSegments(t *testing.T) {

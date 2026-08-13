@@ -508,3 +508,69 @@ func TestAgentMultiTurnAbandonClarification(t *testing.T) {
 		t.Error("expected option_gen (数据可视化专家) branch invoked after abandoning clarification")
 	}
 }
+
+// TestAgentMultiTurnKeepsRewrittenNL 集成验证模型在澄清后续轮把段内请求改写
+// 合并成新 nl（"统计2025年全年的销售类别"不含原始请求"统计今年的销售类别"
+// 子串）时，好改写不被回退覆盖：pipeline 收到的用户请求是改写后的完整请求。
+func TestAgentMultiTurnKeepsRewrittenNL(t *testing.T) {
+	agentModel := &agentFakeModel{
+		script: []*schema.Message{
+			// 第 1 次调用：发起原始请求（含"今年"的歧义表述）
+			{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "call_1",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "nl2chart",
+						Arguments: `{"nl":"统计今年的销售类别"}`,
+					},
+				}},
+			},
+			// 第 2 次调用：把澄清问题转发给用户
+			schema.AssistantMessage("需要你补充：请明确需要统计的指标；请确认'今年'的时间范围", nil),
+			// 第 3 次调用：用户回答后，模型把答案合并进 nl 改写为完整请求
+			{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "call_2",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "nl2chart",
+						Arguments: `{"nl":"统计2025年全年的销售类别"}`,
+					},
+				}},
+			},
+			// 第 4 次调用：总结图表要点
+			schema.AssistantMessage("已为你生成销售类别统计图", nil),
+		},
+	}
+	pipelineModel := &pipelineFakeModel{
+		clarifyJSON: `{"clear": false, "questions": ["请明确需要统计的指标，例如按销售类别统计销售额还是销售数量？", "请确认'今年'是指当前自然年（2025年）吗？"], "candidate_tables": ["sales"]}`,
+		// 改写后的请求包含"2025年"，即认为澄清已完成；原始请求不含，需要澄清
+		clearKeywords: []string{"2025年"},
+	}
+	ag := buildAgent(t, agentModel, pipelineModel)
+	runner := adk.NewRunner(context.Background(), adk.RunnerConfig{Agent: ag})
+
+	// 第一轮：原始请求未消歧，pipeline 返回澄清问题
+	var allMessages []*schema.Message
+	allMessages = append(allMessages, schema.UserMessage("统计今年的销售类别"))
+	allMessages = roundMessages(t, runner.Run(context.Background(), allMessages), allMessages)
+
+	// 第二轮：用户补充澄清信息，模型调用工具时携带改写合并后的 nl
+	allMessages = append(allMessages, schema.UserMessage("按销售类别统计，2025年全年"))
+	_ = roundMessages(t, runner.Run(context.Background(), allMessages), allMessages)
+
+	// 第二轮 pipeline 澄清节点输入（调用序号 1）应为改写后的完整请求
+	if !pipelineModel.inputsContain(1, "统计2025年全年的销售类别") {
+		t.Errorf("round-2 clarify input should carry the rewritten merged NL")
+	}
+	if !pipelineModel.inputsLack(1, "统计今年的销售类别") {
+		t.Errorf("round-2 clarify input should not be overwritten back to the original request")
+	}
+	// 改写后的请求直接收敛并走到图表生成链路
+	if !pipelineModel.hit("option_gen") {
+		t.Error("expected option_gen (数据可视化专家) branch invoked after merging clarifications into NL")
+	}
+}

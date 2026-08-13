@@ -19,10 +19,9 @@
 ### A. Agent 请求分段方案遗留 — 来源：[documents/AB-agent-request-segmentation.md](.trae/documents/AB-agent-request-segmentation.md#L208-L217)
 > 主方案（段边界重建 + 指令约束）已实现；以下为文档明确记录"后续处理，已记录不实现"的项。
 
-- [ ] **A-1 中间件 Contains 启发式会丢弃模型写得更好的 nl（P1）**
+- [x] **A-1 中间件 Contains 启发式会丢弃模型写得更好的 nl（P1）**
   - 澄清后续轮中，模型若把段内请求改写合并成新 nl（如 `统计2025年全年的销售类别` 不包含原文子串 `统计今年的销售类别`），`strings.Contains` 判定失败会把 nl 覆盖回段内 firstUser，好改写被丢弃（`logs/llm_2026-08-13.log` 第 8-9 行实证）。
-  - 方向：仅当模型 nl 明显是片段（短/无重叠）时才回退；或模型携带完整 history 时信任其 nl。
-  - 涉及：`agent/history.go` `enrichArguments`。
+  - 已实现：`agent/history.go` 以重叠率启发式替换 Contains——仅当模型 nl 为空或与段内原始请求去重字符重叠率 < 0.3 时才回退为 firstUser；改写合并出的完整请求予以保留；配套单测 + 集成测试。
 
 - [x] **A-2 饼图等无轴图表的坐标轴校验过严（P1）**
   - `chart/option.go` 强制要求 `xAxis`/`yAxis` 非空（`requiredFields` 第 41 行、`validateAxis` 第 67 行），饼图语义上无需坐标轴，模型首次生成"无轴饼图"被拒，只能靠 `xAxis:{show:false}` 规避。

@@ -62,8 +62,8 @@ func (h *historyEnrichHandler) AfterModelRewriteState(ctx context.Context, state
 }
 
 // enrichArguments 从完整会话消息按请求段重建 nl2chart 工具参数：
-//   - 段内存在澄清轮次（澄清后续轮）时，nl 仅当不含段内原始请求时重置为段内
-//     首条用户请求，并把段内澄清问答补进 history；
+//   - 段内存在澄清轮次（澄清后续轮）时，模型 nl 若是回答片段则回退为段内首条
+//     用户请求（见 needNlFallback），并把段内澄清问答补进 history；
 //   - 段内无澄清（首轮或新请求）时，nl 以模型为准，剥离模型显式携带的 history。
 func enrichArguments(messages []*schema.Message, argsJSON string) (string, error) {
 	conv := buildConversation(messages)
@@ -75,7 +75,7 @@ func enrichArguments(messages []*schema.Message, argsJSON string) (string, error
 	if err := json.Unmarshal([]byte(argsJSON), &req); err != nil {
 		return "", fmt.Errorf("history: unmarshal tool arguments: %w", err)
 	}
-	if !strings.Contains(req.NL, conv.firstUser) {
+	if needNlFallback(req.NL, conv.firstUser) {
 		req.NL = conv.firstUser
 	}
 	req.History = conv.hist
@@ -181,6 +181,53 @@ func stripAbandonMarker(content string) string {
 		}
 	}
 	return content
+}
+
+// minNLOverlapRatio 判定模型 nl 与段内原始请求存在实质内容重叠的比例下限。
+// 上下文改写出的完整请求（如"统计2025年全年的销售类别"）会保留原始请求的
+// 大部分关键词（重叠率高），而纯回答片段（如"近6个月，按区域"）几乎不与
+// 原始请求共享字符（重叠率低）。
+const minNLOverlapRatio = 0.3
+
+// distinctChars 返回字符串去重后的字符集合。
+func distinctChars(s string) map[rune]bool {
+	set := make(map[rune]bool)
+	for _, r := range s {
+		set[r] = true
+	}
+	return set
+}
+
+// overlapRatio 计算 nl 与 firstUser 的公共字符占比：共享去重字符数除以两者
+// 去重字符数较小者。中文改写请求通常保留原始请求的关键词，片段则不然。
+func overlapRatio(nl, firstUser string) float64 {
+	nlSet := distinctChars(nl)
+	userSet := distinctChars(firstUser)
+	shared := 0
+	for r := range nlSet {
+		if userSet[r] {
+			shared++
+		}
+	}
+	denom := len(nlSet)
+	if len(userSet) < denom {
+		denom = len(userSet)
+	}
+	if denom == 0 {
+		return 0
+	}
+	return float64(shared) / float64(denom)
+}
+
+// needNlFallback 判断是否需要把模型 nl 回退为段内原始请求。
+// 仅当模型 nl 明显是回答片段（空，或与段内原始请求缺乏实质内容重叠）时
+// 才回退；上下文改写合并出的完整请求（如"统计2025年全年的销售类别"）予以
+// 保留，避免好改写被丢弃。误判时 pipeline 会依据补全的 history 重新澄清兜底。
+func needNlFallback(nl, firstUser string) bool {
+	if strings.TrimSpace(nl) == "" {
+		return true
+	}
+	return overlapRatio(nl, firstUser) < minNLOverlapRatio
 }
 
 // toolKind 解析工具结果消息中的输出类型（option/clarification）。
