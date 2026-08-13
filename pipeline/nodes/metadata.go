@@ -126,9 +126,11 @@ func formatManifest(manifests []*datasource.TableManifest) string {
 	return b.String()
 }
 
-// tableRefPattern 匹配 SQL 中 FROM/JOIN/INTO/UPDATE 后的表名（可选 schema 前缀与反引号）。
+// tableRefPattern 匹配 SQL 中 FROM/JOIN/INTO/UPDATE 后的表名（可选 schema 前缀），
+// 支持无引号（schema.table）、反引号包裹（`sales`）以及反引号包裹的 schema.table
+// （`db`.`sales`）三种形式。
 // 这是一个启发式正则，不是完整的 SQL 解析器，仅用于候选表回退检测。
-var tableRefPattern = regexp.MustCompile("(?i)\\b(?:FROM|JOIN|INTO|UPDATE)\\s+`?([a-zA-Z_][\\w.]*)`?")
+var tableRefPattern = regexp.MustCompile("(?i)\\b(?:FROM|JOIN|INTO|UPDATE)\\s+((?:`?[a-zA-Z_][\\w]*`?\\.)?`?[a-zA-Z_][\\w]*`?)")
 
 // referencesNonCandidateTables 检查 SQL 是否引用了候选表集之外的表。
 // 通过简单的正则匹配 FROM/JOIN/INTO/UPDATE 后的表名来判断，不是完整的 SQL 解析器。

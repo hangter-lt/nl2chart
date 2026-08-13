@@ -168,8 +168,6 @@ type LogConfig struct {
 	Dir string `yaml:"dir"`
 	// Level 日志级别：debug/info/warn/error。
 	Level string `yaml:"level"`
-	// Console 是否同时把日志镜像到控制台（stderr）。
-	Console bool `yaml:"console"`
 }
 
 // Duration 基于 time.Duration 的类型，支持在 YAML 中以字符串形式书写（如 "30s"）。

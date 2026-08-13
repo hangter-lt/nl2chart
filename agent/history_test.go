@@ -1,0 +1,448 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/cloudwego/eino/adk"
+	"github.com/cloudwego/eino/schema"
+)
+
+// conversationMessages 构造一个典型的澄清多轮会话消息序列：
+// system → user(原始请求) → assistant(tool_call) → tool(澄清问题)
+// → assistant(转发问题) → user(用户回答) → assistant(新的 tool_call)。
+func conversationMessages(toolArguments string) []*schema.Message {
+	return []*schema.Message{
+		schema.SystemMessage("你是 NL2Chart 数据分析助手"),
+		schema.UserMessage("统计华东区销售额"),
+		{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:   "call_1",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "nl2chart",
+					Arguments: `{"nl":"统计华东区销售额"}`,
+				},
+			}},
+		},
+		{Role: schema.Tool, Content: `{"kind":"clarification","questions":["请选择时间范围：近6个月或近1年？","请选择分组维度：区域或产品？"]}`},
+		schema.AssistantMessage("需要你补充：请选择时间范围、请选择分组维度", nil),
+		schema.UserMessage("近6个月，按区域"),
+		{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:   "call_2",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "nl2chart",
+					Arguments: toolArguments,
+				},
+			}},
+		},
+	}
+}
+
+// TestBuildConversation 验证从会话消息中提取当前段的首条用户请求与澄清问答历史。
+func TestBuildConversation(t *testing.T) {
+	msgs := conversationMessages(`{"nl":"近6个月，按区域"}`)
+	conv := buildConversation(msgs)
+
+	if conv.firstUser != "统计华东区销售额" {
+		t.Errorf("firstUser = %q, want %q", conv.firstUser, "统计华东区销售额")
+	}
+	if len(conv.hist) != 1 {
+		t.Fatalf("history length = %d, want 1", len(conv.hist))
+	}
+	if !strings.Contains(conv.hist[0].Question, "请选择时间范围") || !strings.Contains(conv.hist[0].Question, "请选择分组维度") {
+		t.Errorf("history question = %q, want both clarification questions", conv.hist[0].Question)
+	}
+	if conv.hist[0].Answer != "近6个月，按区域" {
+		t.Errorf("history answer = %q, want %q", conv.hist[0].Answer, "近6个月，按区域")
+	}
+}
+
+// TestBuildConversationSegments 验证请求分段：第一段以 kind=option 工具结果
+// 结束后，第二段的首条用户请求成为新的 firstUser，且不再携带第一段的澄清历史。
+func TestBuildConversationSegments(t *testing.T) {
+	msgs := []*schema.Message{
+		schema.SystemMessage("你是 NL2Chart 数据分析助手"),
+		schema.UserMessage("统计华东区销售额"),
+		{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:   "call_1",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "nl2chart",
+					Arguments: `{"nl":"统计华东区销售额"}`,
+				},
+			}},
+		},
+		{Role: schema.Tool, Content: `{"kind":"option","title":{"text":"华东区销售额"}}`},
+		schema.AssistantMessage("已为你生成华东区销售额图表", nil),
+		schema.UserMessage("统计华南区销售额，近6个月，按区域"),
+	}
+
+	conv := buildConversation(msgs)
+	if conv.firstUser != "统计华南区销售额，近6个月，按区域" {
+		t.Errorf("firstUser = %q, want second-segment request %q", conv.firstUser, "统计华南区销售额，近6个月，按区域")
+	}
+	if len(conv.hist) != 0 {
+		t.Errorf("history length = %d, want 0 for new segment", len(conv.hist))
+	}
+}
+
+// TestEnrichArgumentsNewRequestStripsHistory 验证新请求（段内无澄清问答）时，
+// 即使模型显式携带 history，工具参数中的 history 也会被剥离、nl 原样保留。
+func TestEnrichArgumentsNewRequestStripsHistory(t *testing.T) {
+	msgs := []*schema.Message{
+		schema.SystemMessage("你是 NL2Chart 数据分析助手"),
+		schema.UserMessage("统计华东区销售额"),
+		{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:   "call_1",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "nl2chart",
+					Arguments: `{"nl":"统计华东区销售额"}`,
+				},
+			}},
+		},
+		{Role: schema.Tool, Content: `{"kind":"option","title":{"text":"华东区销售额"}}`},
+		schema.AssistantMessage("已为你生成华东区销售额图表", nil),
+		schema.UserMessage("统计华南区销售额，近6个月，按区域"),
+		{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:   "call_2",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "nl2chart",
+					Arguments: `{"nl":"统计华南区销售额，近6个月，按区域","history":[{"question":"旧问题","answer":"旧回答"}]}`,
+				},
+			}},
+		},
+	}
+	args := `{"nl":"统计华南区销售额，近6个月，按区域","history":[{"question":"旧问题","answer":"旧回答"}]}`
+	got, err := enrichArguments(msgs, args)
+	if err != nil {
+		t.Fatalf("enrichArguments: %v", err)
+	}
+
+	var req chatRequest
+	if err := json.Unmarshal([]byte(got), &req); err != nil {
+		t.Fatalf("unmarshal rewritten arguments: %v", err)
+	}
+	if req.NL != "统计华南区销售额，近6个月，按区域" {
+		t.Errorf("NL = %q, want new request kept %q", req.NL, "统计华南区销售额，近6个月，按区域")
+	}
+	if len(req.History) != 0 {
+		t.Errorf("history = %+v, want stripped for new request", req.History)
+	}
+}
+
+// TestEnrichArgumentsClarificationFollowUpMergedNL 验证澄清后续轮中，模型已把
+// 段内原始请求合并进 nl 时 nl 不被覆盖，history 仍补全为段内澄清问答。
+func TestEnrichArgumentsClarificationFollowUpMergedNL(t *testing.T) {
+	msgs := conversationMessages(`{"nl":"统计华东区销售额，近6个月，按区域"}`)
+	got, err := enrichArguments(msgs, `{"nl":"统计华东区销售额，近6个月，按区域"}`)
+	if err != nil {
+		t.Fatalf("enrichArguments: %v", err)
+	}
+
+	var req chatRequest
+	if err := json.Unmarshal([]byte(got), &req); err != nil {
+		t.Fatalf("unmarshal rewritten arguments: %v", err)
+	}
+	if req.NL != "统计华东区销售额，近6个月，按区域" {
+		t.Errorf("NL = %q, want merged NL kept %q", req.NL, "统计华东区销售额，近6个月，按区域")
+	}
+	if len(req.History) != 1 || req.History[0].Answer != "近6个月，按区域" {
+		t.Errorf("history = %+v, want one QA with answer 近6个月，按区域", req.History)
+	}
+}
+
+// TestEnrichArgumentsRewritesWhenClarificationExists 验证存在澄清轮次时，
+// 工具参数被重写：nl 补回原始请求，history 携带澄清问答。
+func TestEnrichArgumentsRewritesWhenClarificationExists(t *testing.T) {
+	msgs := conversationMessages(`{"nl":"近6个月，按区域"}`)
+	got, err := enrichArguments(msgs, `{"nl":"近6个月，按区域"}`)
+	if err != nil {
+		t.Fatalf("enrichArguments: %v", err)
+	}
+
+	var req chatRequest
+	if err := json.Unmarshal([]byte(got), &req); err != nil {
+		t.Fatalf("unmarshal rewritten arguments: %v", err)
+	}
+	if req.NL != "统计华东区销售额" {
+		t.Errorf("rewritten NL = %q, want original request %q", req.NL, "统计华东区销售额")
+	}
+	if len(req.History) != 1 {
+		t.Fatalf("rewritten history length = %d, want 1", len(req.History))
+	}
+	if req.History[0].Answer != "近6个月，按区域" {
+		t.Errorf("rewritten history answer = %q, want %q", req.History[0].Answer, "近6个月，按区域")
+	}
+}
+
+// TestEnrichArgumentsKeepsFirstRound 验证首轮（无澄清轮次）时工具参数保持不变。
+func TestEnrichArgumentsKeepsFirstRound(t *testing.T) {
+	msgs := []*schema.Message{
+		schema.SystemMessage("你是 NL2Chart 数据分析助手"),
+		schema.UserMessage("统计华东区销售额"),
+		{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:   "call_1",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "nl2chart",
+					Arguments: `{"nl":"统计华东区销售额"}`,
+				},
+			}},
+		},
+	}
+	args := `{"nl":"统计华东区销售额"}`
+	got, err := enrichArguments(msgs, args)
+	if err != nil {
+		t.Fatalf("enrichArguments: %v", err)
+	}
+	if got != args {
+		t.Errorf("arguments should stay unchanged, got %q", got)
+	}
+}
+
+// TestHistoryEnrichHandlerRewritesToolCall 验证中间件在模型响应声明
+// nl2chart 工具调用时重写其参数；非 nl2chart 工具不受影响。
+func TestHistoryEnrichHandlerRewritesToolCall(t *testing.T) {
+	h := newHistoryEnrichHandler()
+
+	state := &adk.ChatModelAgentState{
+		Messages: conversationMessages(`{"nl":"近6个月，按区域"}`),
+	}
+	if _, _, err := h.AfterModelRewriteState(context.Background(), state, nil); err != nil {
+		t.Fatalf("AfterModelRewriteState: %v", err)
+	}
+
+	last := state.Messages[len(state.Messages)-1]
+	if len(last.ToolCalls) != 1 {
+		t.Fatalf("tool calls = %d, want 1", len(last.ToolCalls))
+	}
+	tc := last.ToolCalls[0]
+	if tc.Function.Name != "nl2chart" {
+		t.Fatalf("tool name = %q, want nl2chart", tc.Function.Name)
+	}
+	var req chatRequest
+	if err := json.Unmarshal([]byte(tc.Function.Arguments), &req); err != nil {
+		t.Fatalf("unmarshal rewritten arguments: %v", err)
+	}
+	if req.NL != "统计华东区销售额" {
+		t.Errorf("NL = %q, want %q", req.NL, "统计华东区销售额")
+	}
+	if len(req.History) != 1 || req.History[0].Answer != "近6个月，按区域" {
+		t.Errorf("history = %+v, want one QA with answer 近6个月，按区域", req.History)
+	}
+}
+
+// TestHistoryEnrichHandlerIgnoresFirstRound 验证首轮工具调用参数不被修改。
+func TestHistoryEnrichHandlerIgnoresFirstRound(t *testing.T) {
+	h := newHistoryEnrichHandler()
+
+	msgs := []*schema.Message{
+		schema.SystemMessage("你是 NL2Chart 数据分析助手"),
+		schema.UserMessage("统计华东区销售额"),
+		{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{{
+				ID:   "call_1",
+				Type: "function",
+				Function: schema.FunctionCall{
+					Name:      "nl2chart",
+					Arguments: `{"nl":"统计华东区销售额"}`,
+				},
+			}},
+		},
+	}
+	state := &adk.ChatModelAgentState{Messages: msgs}
+	if _, _, err := h.AfterModelRewriteState(context.Background(), state, nil); err != nil {
+		t.Fatalf("AfterModelRewriteState: %v", err)
+	}
+
+	last := state.Messages[len(state.Messages)-1]
+	if got := last.ToolCalls[0].Function.Arguments; got != `{"nl":"统计华东区销售额"}` {
+		t.Errorf("arguments should stay unchanged, got %q", got)
+	}
+}
+
+// roundMessages 收集一轮事件流中的助手消息与工具结果并追加到 out，
+// 模拟 demo REPL 维护跨轮会话历史的逻辑。
+func roundMessages(t *testing.T, iter *adk.AsyncIterator[*adk.AgentEvent], out []*schema.Message) []*schema.Message {
+	t.Helper()
+	for {
+		ev, ok := iter.Next()
+		if !ok {
+			break
+		}
+		if ev.Err != nil {
+			t.Fatalf("agent event error: %v", ev.Err)
+		}
+		if ev.Output == nil || ev.Output.MessageOutput == nil || ev.Output.MessageOutput.Message == nil {
+			continue
+		}
+		mo := ev.Output.MessageOutput
+		if mo.Role == schema.Assistant || mo.Role == schema.Tool {
+			out = append(out, mo.Message)
+		}
+	}
+	return out
+}
+
+// TestAgentMultiTurnClarificationContext 集成验证多轮澄清会话中，用户回答后
+// agent 再次调用工具时，即使模型只携带最新回答构造参数，中间件也会把
+// 原始请求与澄清问答补全进工具参数，使 pipeline 收到完整上下文。
+func TestAgentMultiTurnClarificationContext(t *testing.T) {
+	agentModel := &agentFakeModel{
+		script: []*schema.Message{
+			// 第 1 次模型调用：声明调用 nl2chart（第一轮，无澄清历史）
+			{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "call_1",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "nl2chart",
+						Arguments: `{"nl":"统计华东区销售额"}`,
+					},
+				}},
+			},
+			// 第 2 次模型调用：把工具返回的澄清问题转发给用户
+			schema.AssistantMessage("需要你补充：请选择时间范围、请选择分组维度", nil),
+			// 第 3 次模型调用：模拟 bug 场景——模型只携带最新回答构造工具参数
+			{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "call_2",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "nl2chart",
+						Arguments: `{"nl":"近6个月，按区域"}`,
+					},
+				}},
+			},
+			// 第 4 次模型调用：总结图表要点
+			schema.AssistantMessage("已为你生成华东区销售额图表（近6个月，按区域）", nil),
+		},
+	}
+	pipelineModel := &pipelineFakeModel{
+		clarifyJSON: `{"clear": false, "questions": ["请选择时间范围：近6个月或近1年？", "请选择分组维度：区域或产品？"], "candidate_tables": ["sales"]}`,
+	}
+	ag := buildAgent(t, agentModel, pipelineModel)
+	runner := adk.NewRunner(context.Background(), adk.RunnerConfig{Agent: ag})
+
+	// 第一轮：携带原始请求执行，pipeline 返回澄清问题，agent 转发给用户
+	var allMessages []*schema.Message
+	allMessages = append(allMessages, schema.UserMessage("统计华东区销售额"))
+	allMessages = roundMessages(t, runner.Run(context.Background(), allMessages), allMessages)
+
+	// 第二轮：用户回答后，模拟 demo REPL 携带完整历史再次执行；
+	// historyEnrichHandler 应在工具执行前补全 nl 与澄清问答
+	allMessages = append(allMessages, schema.UserMessage("近6个月，按区域"))
+	_ = assistantContents(t, runner.Run(context.Background(), allMessages))
+
+	// 第二轮 pipeline 的澄清节点应同时收到原始请求与澄清回答
+	if !pipelineModel.inputsContain(1, "统计华东区销售额", "近6个月，按区域") {
+		t.Errorf("pipeline round-2 clarify input should carry original NL and clarification answer")
+	}
+	// 澄清收敛后应继续走图表生成链路
+	if !pipelineModel.hit("option_gen") {
+		t.Error("expected option_gen (数据可视化专家) branch invoked after clarification converged")
+	}
+}
+
+// TestAgentMultiTurnNewRequestAfterChart 集成验证跨段新请求：同一会话完成一张
+// 图表后发起新图表请求，中间件按段重建上下文——新请求 nl 干净透传（不携带旧
+// 请求的澄清上下文），pipeline 直接收敛出图表，旧请求不再污染新请求。
+func TestAgentMultiTurnNewRequestAfterChart(t *testing.T) {
+	agentModel := &agentFakeModel{
+		script: []*schema.Message{
+			// 第 1 次调用：第一段发起，声明调用 nl2chart
+			{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "call_1",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "nl2chart",
+						Arguments: `{"nl":"统计华东区销售额"}`,
+					},
+				}},
+			},
+			// 第 2 次调用：把工具返回的澄清问题转发给用户
+			schema.AssistantMessage("需要你补充：请选择时间范围、请选择分组维度", nil),
+			// 第 3 次调用：模拟 bug 场景——模型只携带最新回答构造工具参数
+			{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "call_2",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "nl2chart",
+						Arguments: `{"nl":"近6个月，按区域"}`,
+					},
+				}},
+			},
+			// 第 4 次调用：总结第一段图表要点（第一段以 option 产出结束）
+			schema.AssistantMessage("已为你生成华东区销售额图表（近6个月，按区域）", nil),
+			// 第 5 次调用：第二段新请求，声明调用 nl2chart
+			{
+				Role: schema.Assistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "call_3",
+					Type: "function",
+					Function: schema.FunctionCall{
+						Name:      "nl2chart",
+						Arguments: `{"nl":"统计华南区销售额，近6个月，按区域"}`,
+					},
+				}},
+			},
+			// 第 6 次调用：总结第二段图表要点
+			schema.AssistantMessage("已为你生成华南区销售额图表（近6个月，按区域）", nil),
+		},
+	}
+	pipelineModel := &pipelineFakeModel{
+		clarifyJSON:   `{"clear": false, "questions": ["请选择时间范围：近6个月或近1年？", "请选择分组维度：区域或产品？"], "candidate_tables": ["sales"]}`,
+		clearKeywords: []string{"华南区", "近6个月", "按区域"},
+	}
+	ag := buildAgent(t, agentModel, pipelineModel)
+	runner := adk.NewRunner(context.Background(), adk.RunnerConfig{Agent: ag})
+
+	// 第一轮：华东区请求，pipeline 返回澄清问题
+	var allMessages []*schema.Message
+	allMessages = append(allMessages, schema.UserMessage("统计华东区销售额"))
+	allMessages = roundMessages(t, runner.Run(context.Background(), allMessages), allMessages)
+
+	// 第二轮：用户回答澄清问题，中间件补全上下文，pipeline 收敛出图表（段结束）
+	allMessages = append(allMessages, schema.UserMessage("近6个月，按区域"))
+	allMessages = roundMessages(t, runner.Run(context.Background(), allMessages), allMessages)
+
+	// 第三轮：新请求（华南区），中间件按新段透传，pipeline 直接收敛出图表
+	allMessages = append(allMessages, schema.UserMessage("统计华南区销售额，近6个月，按区域"))
+	_ = roundMessages(t, runner.Run(context.Background(), allMessages), allMessages)
+
+	// 第三段 pipeline 澄清节点输入（调用序号 5）应只含新请求，不含旧段上下文
+	if !pipelineModel.inputsContain(5, "统计华南区销售额") {
+		t.Errorf("round-3 clarify input should carry the new request NL")
+	}
+	if !pipelineModel.inputsLack(5, "华东区") {
+		t.Errorf("round-3 clarify input should not carry previous-segment context")
+	}
+	// 新请求直接收敛并走到图表生成链路
+	if !pipelineModel.hit("option_gen") {
+		t.Error("expected option_gen (数据可视化专家) branch invoked after new request")
+	}
+}

@@ -2,9 +2,8 @@
 //
 // 日志按类别写入独立文件（文件名带当天日期后缀）：llm 记录与 LLM 的
 // 交互、sql 记录 SQL 的生成与执行、session 记录会话内容；同时所有日志
-// （含未标记类别的框架日志）汇总写入 all 文件，并可选择镜像到控制台
-// （stderr）。业务代码通过 slog.String("category", logging.CategoryXXX)
-// 标记记录所属类别。
+// （含未标记类别的框架日志）汇总写入 all 文件。业务代码通过
+// slog.String("category", logging.CategoryXXX) 标记记录所属类别。
 package logging
 
 import (
@@ -34,8 +33,6 @@ type Options struct {
 	Dir string
 	// Level 日志级别（低于该级别的记录被丢弃）。
 	Level slog.Level
-	// Console 是否同时把日志镜像到 stderr。
-	Console bool
 }
 
 // Logging 是按类别分流的日志记录器，组合了 *slog.Logger；不再使用时应
@@ -102,10 +99,6 @@ func Setup(opts Options) (*Logging, error) {
 	}
 	lg.files = append(lg.files, allFile)
 	handlers = append(handlers, newTextHandler(allFile, opts.Level))
-
-	if opts.Console {
-		handlers = append(handlers, newTextHandler(os.Stderr, opts.Level))
-	}
 
 	lg.Logger = slog.New(&multiHandler{handlers: handlers})
 	return lg, nil

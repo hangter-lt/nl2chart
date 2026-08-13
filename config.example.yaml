@@ -32,7 +32,6 @@ sandbox:                        # Python 沙箱脚本执行功能；依赖白名
 log:                            # 按类别分文件输出：llm/sql/session 各一个 + all 汇总
   dir: ./logs
   level: info                   # debug/info/warn/error
-  console: true                 # 是否同时输出到控制台
 
 debug:
   enable_callback: true   # 打印各节点中间产物

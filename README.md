@@ -38,6 +38,7 @@
 │   ├── callback.go      # NewCallbackLogger 全局回调处理器
 │   ├── smoke_test.go    # M5-4 冒烟测试（fake model + fake datasource，无需网络）
 │   └── nodes/           # clarify / nl2sql / execute / option_gen 节点
+├── agent/               # Agent 化：Pipeline 编译为 GraphTool，挂载 Eino ADK ChatModelAgent
 ├── model/               # OpenAI 兼容 ChatModel 封装
 ├── datasource/          # MySQL 元数据读取、只读执行、SQL 校验
 ├── chart/               # ECharts option 生成与校验
@@ -143,6 +144,30 @@ go run ./cmd/demo -c config.yaml "统计华东区的销售额"
 
 补充完成后重新运行图，返回 `kind=option`。
 
+## Agent 对话模式（B3）
+
+Pipeline 被编译为 GraphTool（工具名 `nl2chart`）挂载到 Eino ADK ChatModelAgent（`agent` 包），以对话形式交互：Agent 自主决定何时调用图表能力，澄清问答自然融入多轮会话。
+
+```bash
+go run ./cmd/demo -c config.yaml -agent
+```
+
+进入 REPL 对话模式（提示符 `>`），输入 `exit` 或 `quit` 退出：
+
+```
+> 统计华东区的销售额
+请提供统计的时间范围，例如具体日期或近6个月等。
+> 近6个月，按区域分组
+已为你生成华东区近6个月销售额统计图表（柱状图）
+```
+
+与单次问答模式的区别：
+
+- 单次模式（无 `-agent`）：一次请求输出 `kind=option` 的 JSON；
+- Agent 模式：多轮对话、澄清由 Agent 主动追问、最终以自然语言总结图表要点。
+
+> 注意：Agent 模式需要模型支持函数调用（DeepSeek 等 OpenAI 兼容模型均支持）。
+
 ## 配置说明（config.yaml）
 
 | 配置项 | 说明 | 默认值 |
@@ -171,7 +196,6 @@ go run ./cmd/demo -c config.yaml "统计华东区的销售额"
 | `sandbox.keep_scripts` | 宿主留痕脚本保留最近次数，超限自动清理 | `20` |
 | `log.dir` | 日志输出目录，按类别分文件写入 | `./logs` |
 | `log.level` | 日志级别：`debug`/`info`/`warn`/`error` | `info` |
-| `log.console` | 是否同时把日志镜像到控制台（stderr） | `false` |
 | `debug.enable_callback` | 是否启用节点回调日志 | `false` |
 | `debug.log_sql` | 是否在结果里回传 SQL | `false` |
 | `debug.devops.enable` | 是否启用 Eino Dev 可视化调试服务 | `false` |
@@ -200,14 +224,13 @@ go run ./cmd/demo -c config.yaml "统计华东区的销售额"
 ## 日志分类输出
 
 应用通过标准库 `log/slog` 输出结构化日志，并按业务类别分流到独立文件
-（文件名带当天日期后缀，按天滚动）。`config.yaml` 的 `log` 节控制目录、
-级别与是否镜像到控制台：
+（文件名带当天日期后缀，按天滚动）。`config.yaml` 的 `log` 节控制目录与
+级别：
 
 ```yaml
 log:
   dir: ./logs          # 日志目录，自动创建
   level: info          # debug/info/warn/error
-  console: true        # 同时输出到 stderr
 ```
 
 运行后在 `log.dir` 目录下生成四个文件：

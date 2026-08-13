@@ -6,8 +6,10 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -15,9 +17,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino-ext/devops"
+	"github.com/cloudwego/eino/adk"
+	"github.com/cloudwego/eino/compose"
+	"github.com/cloudwego/eino/schema"
 
+	"nl2chart/agent"
 	"nl2chart/config"
 	"nl2chart/logging"
 	"nl2chart/pipeline"
@@ -29,18 +34,20 @@ import (
 //  3. 澄清交互循环：输出问题 → 读 stdin 回答 → 追加 Query.History → 重新执行；
 //  4. 直到得到最终结果（非澄清），以 JSON 打印输出。
 func main() {
-	// 解析 -c 参数，默认读取当前目录下的 config.yaml
+	// 解析 -c 参数，默认读取当前目录下的 config.yaml；-agent 开启多轮对话 REPL 模式
 	var configPath string
 	flag.StringVar(&configPath, "c", "config.yaml", "path to config file (YAML)")
+	var agentMode bool
+	flag.BoolVar(&agentMode, "agent", false, "run in conversational agent mode (REPL)")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "usage: %s -c config.yaml \"自然语言问题\"\n", os.Args[0])
+		fmt.Fprintf(flag.CommandLine.Output(), "usage: %s -c config.yaml [-agent] [\"自然语言问题\"]\n", os.Args[0])
 		flag.PrintDefaults()
 	}
 	flag.Parse()
 
-	// 位置参数必须提供一个非空的自然语言问题
+	// 位置参数必须提供一个非空的自然语言问题（仅非 agent 模式强制，REPL 从 stdin 读取）
 	args := flag.Args()
-	if len(args) < 1 || strings.TrimSpace(args[0]) == "" {
+	if !agentMode && (len(args) < 1 || strings.TrimSpace(args[0]) == "") {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -59,7 +66,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "parse log level: %v\n", err)
 		os.Exit(1)
 	}
-	logs, err := logging.Setup(logging.Options{Dir: cfg.Log.Dir, Level: level, Console: cfg.Log.Console})
+	logs, err := logging.Setup(logging.Options{Dir: cfg.Log.Dir, Level: level})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "setup logging: %v\n", err)
 		os.Exit(1)
@@ -82,6 +89,77 @@ func main() {
 			os.Exit(1)
 		}
 		devopsAddr = cfg.Debug.Devops.IP + ":" + cfg.Debug.Devops.Port
+	}
+
+	// Agent 交互模式：基于配置构建 ChatModelAgent，以 REPL 多轮对话方式运行。
+	// 图编译发生在首次工具调用时（仍在 devops.Init 启动之后），调试注册不受影响。
+	if agentMode {
+		ag, err := agent.New(ctx, cfg)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "build agent: %v\n", err)
+			os.Exit(1)
+		}
+		runner := adk.NewRunner(ctx, adk.RunnerConfig{Agent: ag})
+		fmt.Fprintln(os.Stderr, "NL2Chart Agent 对话模式：输入 exit 或 quit 退出")
+
+		reader := bufio.NewReader(os.Stdin)
+		// 维护完整会话消息历史：每轮把用户输入追加为 user 消息，并把 agent
+		// 输出的助手消息与工具结果一并累积，下一轮携带全部历史重新执行，
+		// 保证澄清等跨轮场景下 agent 能看到完整上下文。
+		var allMessages []*schema.Message
+		for {
+			fmt.Print("> ")
+			line, err := reader.ReadString('\n')
+			if errors.Is(err, io.EOF) {
+				fmt.Println()
+				break
+			}
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "read input: %v\n", err)
+				break
+			}
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			if line == "exit" || line == "quit" {
+				break
+			}
+
+			// 追加本轮用户消息，携带完整历史执行一轮对话
+			allMessages = append(allMessages, schema.UserMessage(line))
+			iter := runner.Run(ctx, allMessages)
+			for {
+				ev, ok := iter.Next()
+				if !ok {
+					break
+				}
+				if ev.Err != nil {
+					fmt.Fprintf(os.Stderr, "agent error: %v\n", ev.Err)
+					break
+				}
+				if ev.Output == nil || ev.Output.MessageOutput == nil ||
+					ev.Output.MessageOutput.Message == nil {
+					continue
+				}
+				msg := ev.Output.MessageOutput.Message
+				// 收集助手消息与工具结果，作为下一轮的对话上下文
+				if ev.Output.MessageOutput.Role == schema.Assistant || ev.Output.MessageOutput.Role == schema.Tool {
+					allMessages = append(allMessages, msg)
+				}
+				// 只打印助手的最终文本
+				if ev.Output.MessageOutput.Role == schema.Assistant &&
+					strings.TrimSpace(msg.Content) != "" {
+					fmt.Println(msg.Content)
+				}
+			}
+		}
+
+		// Eino Dev 调试模式下保持进程存活，供 IDE 插件连接调试已注册的 Graph
+		if devopsAddr != "" {
+			waitForInterrupt()
+		}
+		return
 	}
 
 	// 依据配置构建 pipeline

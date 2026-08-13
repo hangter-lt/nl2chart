@@ -16,6 +16,7 @@ vendor/
 # 运行时生成的目录
 logs/
 meta/
+scripts/
 
 # IDE 配置
 .trae/

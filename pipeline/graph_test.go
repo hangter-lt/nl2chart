@@ -404,3 +404,75 @@ func TestGraphBranchPythonSmokeWithRealDocker(t *testing.T) {
 		t.Fatalf("python smoke should execute exactly one fetch SQL, got %v", ds.queries)
 	}
 }
+
+// TestGraphReusableCompile 验证 NewGraphWithDeps 返回的同一图实例可重复 Compile：
+// 对同一个图连续 Compile 两次得到两个 Runnable，分别 Invoke 相同的 Query 都应成功
+// 产出合法 option；同时 NewWithDeps 的编译结果与该图编译结果等价（均为 kind=option）。
+func TestGraphReusableCompile(t *testing.T) {
+	ds := newSmokeDatasource()
+	cm := branchModel(nodes.ModeSQL)
+	cfg := newBranchConfig()
+	cfg.Retry.MaxAttempts = 0
+
+	// 复用 buildBranchPipeline 的依赖注入方式：注入假模型、假数据源与内存元数据缓存，
+	// 避免触盘写入缓存文件。
+	manifests := make([]*datasource.TableManifest, 0, len(ds.tables))
+	for _, tbl := range ds.tables {
+		manifests = append(manifests, &datasource.TableManifest{
+			Schema:      tbl.Schema,
+			Name:        tbl.Name,
+			Comment:     tbl.Comment,
+			ColumnCount: len(tbl.Columns),
+		})
+	}
+	mc := &fakeMetaCache{manifests: manifests, tables: ds.tables}
+	deps := Dependencies{
+		ChatModel:    cm,
+		MetaProvider: ds,
+		Executor:     ds,
+		MetaCache:    mc,
+	}
+
+	ctx := context.Background()
+	g, err := NewGraphWithDeps(ctx, cfg, deps)
+	if err != nil {
+		t.Fatalf("NewGraphWithDeps: %v", err)
+	}
+
+	query := &Query{NL: "统计近6个月华东区各产品的销售额"}
+	for i := 1; i <= 2; i++ {
+		r, err := g.Compile(ctx, compose.WithGraphName("nl2chart"))
+		if err != nil {
+			t.Fatalf("compile #%d: %v", i, err)
+		}
+		out, err := r.Invoke(ctx, query)
+		if err != nil {
+			t.Fatalf("invoke #%d: %v", i, err)
+		}
+		if out.Kind != OutputOption {
+			t.Fatalf("invoke #%d: expected kind=option, got %q", i, out.Kind)
+		}
+		if out.Option == nil {
+			t.Fatalf("invoke #%d: expected non-nil option", i)
+		}
+		if err := out.Option.Validate(); err != nil {
+			t.Fatalf("invoke #%d: generated option is invalid: %v", i, err)
+		}
+	}
+
+	// NewWithDeps 与 NewGraphWithDeps 编译结果等价：均为 kind=option。
+	rLegacy, err := NewWithDeps(ctx, cfg, deps)
+	if err != nil {
+		t.Fatalf("NewWithDeps: %v", err)
+	}
+	legacyOut, err := rLegacy.Invoke(ctx, query)
+	if err != nil {
+		t.Fatalf("NewWithDeps invoke: %v", err)
+	}
+	if legacyOut.Kind != OutputOption {
+		t.Fatalf("NewWithDeps: expected kind=option, got %q", legacyOut.Kind)
+	}
+	if legacyOut.Option == nil {
+		t.Fatal("NewWithDeps: expected non-nil option")
+	}
+}

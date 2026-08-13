@@ -1,12 +1,26 @@
 package nodes
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"strings"
 	"testing"
 
 	"github.com/cloudwego/eino/schema"
 )
+
+// captureLogs 把全局默认记录器替换为写入内存缓冲区的 logger，
+// 测试结束后恢复原记录器，返回缓冲区供断言。
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	old := slog.Default()
+	slog.SetDefault(logger)
+	t.Cleanup(func() { slog.SetDefault(old) })
+	return &buf
+}
 
 // validOptionJSON 是一个可通过 chart.Validate 校验的合法 ECharts option JSON。
 const validOptionJSON = `{"type": "bar", "title": {"text": "销售额"}, "xAxis": {"type": "category", "data": ["华东", "华北"]}, "yAxis": {"type": "value"}, "series": [{"name": "销售额", "type": "bar", "data": [128000, 96000]}]}`
@@ -99,6 +113,29 @@ func TestOptionGenNodeInvalidOption(t *testing.T) {
 
 	if _, err := n.Invoke(context.Background(), &State{NL: "各区域销售额", Result: sampleResult()}); err == nil {
 		t.Fatal("Invoke should fail on invalid option, got nil error")
+	}
+}
+
+// TestOptionGenNodeInvalidOptionLogsResponseInvalid 验证生成 JSON 合法但校验
+// 失败时，会记录 response_invalid 日志（含被拒的原始输出），便于排查重试原因。
+func TestOptionGenNodeInvalidOptionLogsResponseInvalid(t *testing.T) {
+	buf := captureLogs(t)
+	n, err := NewOptionGen(context.Background(), testConfig(0), &fakeChatModel{
+		script: func(_ []*schema.Message) string { return `{"type": "bar"}` },
+	})
+	if err != nil {
+		t.Fatalf("NewOptionGen: %v", err)
+	}
+
+	if _, err := n.Invoke(context.Background(), &State{NL: "各区域销售额", Result: sampleResult()}); err == nil {
+		t.Fatal("Invoke should fail on invalid option, got nil error")
+	}
+
+	log := buf.String()
+	for _, sub := range []string{"llm interaction", "node=option_gen", "phase=response_invalid", "option missing required field", "raw="} {
+		if !strings.Contains(log, sub) {
+			t.Errorf("log should contain %q, got:\n%s", sub, log)
+		}
 	}
 }
 

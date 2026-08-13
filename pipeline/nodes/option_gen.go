@@ -85,6 +85,7 @@ func (n *OptionGenNode) Invoke(ctx context.Context, st *State) (*chart.EChartsOp
 			return nil, fmt.Errorf("option_gen: parse model output as JSON: %w", err)
 		}
 		if err := opt.Validate(); err != nil {
+			logLLM("option_gen", "response_invalid", slog.String("raw", msg.Content), slog.String("error", err.Error()))
 			return nil, fmt.Errorf("option_gen: generated option is invalid: %w", err)
 		}
 

@@ -215,7 +215,6 @@ model:
 log:
   dir: /tmp/nl2chart-logs
   level: debug
-  console: true
 `)
 	cfg, err := Load(path)
 	if err != nil {
@@ -226,9 +225,6 @@ log:
 	}
 	if cfg.Log.Level != "debug" {
 		t.Errorf("log level = %q", cfg.Log.Level)
-	}
-	if !cfg.Log.Console {
-		t.Error("log console should be true")
 	}
 }
 

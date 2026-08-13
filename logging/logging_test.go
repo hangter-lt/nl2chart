@@ -24,7 +24,7 @@ func readLog(t *testing.T, dir, name string) string {
 // 且全部记录（含无类别的）都写入 all 汇总文件。
 func TestSetupRoutesByCategory(t *testing.T) {
 	dir := t.TempDir()
-	logs, err := Setup(Options{Dir: dir, Level: slog.LevelInfo, Console: false})
+	logs, err := Setup(Options{Dir: dir, Level: slog.LevelInfo})
 	if err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
@@ -73,7 +73,7 @@ func TestSetupRoutesByCategory(t *testing.T) {
 // TestSetupLevelFilter 验证低于设定级别的记录被丢弃。
 func TestSetupLevelFilter(t *testing.T) {
 	dir := t.TempDir()
-	logs, err := Setup(Options{Dir: dir, Level: slog.LevelWarn, Console: false})
+	logs, err := Setup(Options{Dir: dir, Level: slog.LevelWarn})
 	if err != nil {
 		t.Fatalf("Setup: %v", err)
 	}

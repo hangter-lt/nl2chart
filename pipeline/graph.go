@@ -43,9 +43,16 @@ func New(ctx context.Context, cfg *config.Config) (compose.Runnable[*Query, *Pip
 	return NewWithDeps(ctx, cfg, Dependencies{})
 }
 
-// NewWithDeps 构建数据流水线：deps 中显式传入的组件优先使用，缺失的组件
-// 自动基于 cfg 构建（例如未配置 DSN 时不创建数据源，execute 节点将不可用）。
-func NewWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies) (compose.Runnable[*Query, *PipelineOutput], error) {
+// NewGraph 构建整条 NL2Chart 数据流水线对应的图（不编译），返回可直接继续接线
+// 或通过 Compile 编译为可调用 Runnable 的图实例。
+func NewGraph(ctx context.Context, cfg *config.Config) (*compose.Graph[*Query, *PipelineOutput], error) {
+	return NewGraphWithDeps(ctx, cfg, Dependencies{})
+}
+
+// NewGraphWithDeps 构建数据流水线对应的图（不编译）：deps 中显式传入的组件优先
+// 使用，缺失的组件自动基于 cfg 构建（例如未配置 DSN 时不创建数据源，execute 节点
+// 将不可用）。返回的图实例可重复 Compile。
+func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies) (*compose.Graph[*Query, *PipelineOutput], error) {
 	meta := deps.MetaProvider
 	exec := deps.Executor
 	// 元数据提供者或执行器缺失时，按配置补全（默认从 MySQL 数据源构建）。
@@ -426,6 +433,17 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies) (co
 		return nil, fmt.Errorf("pipeline: add edge to_clarification->END: %w", err)
 	}
 
+	// 图接线完成，交由调用方决定何时 Compile；同一图实例可重复 Compile。
+	return g, nil
+}
+
+// NewWithDeps 构建并编译数据流水线：deps 中显式传入的组件优先使用，缺失的组件
+// 自动基于 cfg 构建（例如未配置 DSN 时不创建数据源，execute 节点将不可用）。
+func NewWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies) (compose.Runnable[*Query, *PipelineOutput], error) {
+	g, err := NewGraphWithDeps(ctx, cfg, deps)
+	if err != nil {
+		return nil, err
+	}
 	// 编译为可运行的 Runnable，此后可通过 Invoke 调用整条流水线。
 	r, err := g.Compile(ctx, compose.WithGraphName("nl2chart"))
 	if err != nil {

@@ -381,3 +381,24 @@ func TestReferencesNonCandidateTablesWithSchema(t *testing.T) {
 		t.Error("referencesNonCandidateTables should return true when SQL references a different table")
 	}
 }
+
+// TestReferencesNonCandidateTablesBacktickSchema 验证反引号包裹的 schema.table
+// 形式（如 `db`.`sales`）也能正确识别为候选表，不触发误回退。
+func TestReferencesNonCandidateTablesBacktickSchema(t *testing.T) {
+	// 模型常见的反引号写法：FROM `nl2chart_demo`.`sales`
+	sql := "SELECT `category`, SUM(`amount`) FROM `nl2chart_demo`.`sales` WHERE `order_date` >= '2026-01-01' GROUP BY `category`"
+	candidates := []string{"sales"}
+	if referencesNonCandidateTables(sql, candidates) {
+		t.Error("referencesNonCandidateTables should return false for backtick-qualified schema.table candidate")
+	}
+	// 反引号包裹但引用非候选表
+	sql2 := "SELECT * FROM `nl2chart_demo`.`orders`"
+	if !referencesNonCandidateTables(sql2, candidates) {
+		t.Error("referencesNonCandidateTables should return true for backtick-qualified non-candidate table")
+	}
+	// 仅反引号包裹表名（无 schema 前缀）
+	sql3 := "SELECT * FROM `sales`"
+	if referencesNonCandidateTables(sql3, candidates) {
+		t.Error("referencesNonCandidateTables should return false for backtick-wrapped candidate table name")
+	}
+}
