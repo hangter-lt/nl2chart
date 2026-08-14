@@ -285,6 +285,79 @@ log:
 	}
 }
 
+// TestLoadAppliesServerDefaults 验证 server 配置节未显式配置时填充默认值
+func TestLoadAppliesServerDefaults(t *testing.T) {
+	path := writeTempConfig(t, minimalModel+minimalDatasource)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Server.Host != DefaultServerHost {
+		t.Errorf("server host = %q, want %q", cfg.Server.Host, DefaultServerHost)
+	}
+	if cfg.Server.Port != DefaultServerPort {
+		t.Errorf("server port = %q, want %q", cfg.Server.Port, DefaultServerPort)
+	}
+	if cfg.Server.StaticDir != DefaultServerStaticDir {
+		t.Errorf("server static_dir = %q, want %q", cfg.Server.StaticDir, DefaultServerStaticDir)
+	}
+	if cfg.Server.DataDir != DefaultServerDataDir {
+		t.Errorf("server data_dir = %q, want %q", cfg.Server.DataDir, DefaultServerDataDir)
+	}
+}
+
+// TestLoadServerConfig 验证 server 配置节可被显式覆盖
+func TestLoadServerConfig(t *testing.T) {
+	path := writeTempConfig(t, minimalModel+minimalDatasource+`
+server:
+  host: 127.0.0.1
+  port: "9090"
+  static_dir: /tmp/nl2chart-web
+  data_dir: /tmp/nl2chart-data
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Server.Host != "127.0.0.1" {
+		t.Errorf("server host = %q, want 127.0.0.1", cfg.Server.Host)
+	}
+	if cfg.Server.Port != "9090" {
+		t.Errorf("server port = %q, want 9090", cfg.Server.Port)
+	}
+	if cfg.Server.StaticDir != "/tmp/nl2chart-web" {
+		t.Errorf("server static_dir = %q", cfg.Server.StaticDir)
+	}
+	if cfg.Server.DataDir != "/tmp/nl2chart-data" {
+		t.Errorf("server data_dir = %q", cfg.Server.DataDir)
+	}
+}
+
+// TestLoadServerPortInvalid 验证非法端口（越界/非数字）被配置校验拒绝
+func TestLoadServerPortInvalid(t *testing.T) {
+	cases := []struct {
+		name string
+		port string
+	}{
+		{name: "zero", port: "0"},
+		{name: "too large", port: "65536"},
+		{name: "negative", port: "-1"},
+		{name: "not a number", port: "abc"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			path := writeTempConfig(t, minimalModel+minimalDatasource+"server:\n  port: \""+c.port+"\"\n")
+			_, err := Load(path)
+			if err == nil {
+				t.Fatalf("Load with port %q should fail, got nil error", c.port)
+			}
+			if !strings.Contains(err.Error(), "server.port") {
+				t.Errorf("error %q should mention server.port", err.Error())
+			}
+		})
+	}
+}
+
 // TestLoadMetaCacheConfig 验证顶层 meta_cache 配置节可被显式覆盖
 func TestLoadMetaCacheConfig(t *testing.T) {
 	path := writeTempConfig(t, minimalModel+minimalDatasource+`

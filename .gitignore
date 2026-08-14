@@ -17,7 +17,9 @@ vendor/
 logs/
 meta/
 scripts/
-
+node_modules/
+dist/
+session_data/
 
 # IDE 配置
 .trae/

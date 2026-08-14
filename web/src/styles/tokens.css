@@ -1,0 +1,96 @@
+/* ============================================================
+   NL2Chart 设计令牌（OKLCH，冷调蓝灰系）
+   来源：web/design/mockup.html —— 视觉唯一参考
+   ============================================================ */
+:root {
+  /* 品牌色（数据分析冷静蓝） */
+  --brand:        oklch(62% 0.13 250);
+  --brand-strong: oklch(55% 0.16 250);
+  --brand-deep:   oklch(44% 0.15 250);
+  --brand-soft:   oklch(92% 0.04 250);
+  --brand-ring:   oklch(62% 0.13 250 / 0.35);
+
+  /* 暗侧栏（冷调蓝灰，非纯黑） */
+  --sb-bg:     oklch(17% 0.02 250);
+  --sb-bg-2:   oklch(21% 0.02 250);
+  --sb-bg-hov: oklch(25% 0.02 250);
+  --sb-border: oklch(100% 0 0 / 0.08);
+  --sb-text:     oklch(93% 0.01 250);
+  --sb-text-dim: oklch(66% 0.02 250);
+
+  /* 亮聊区 */
+  --bg:        oklch(96.5% 0.006 250);
+  --surface:   oklch(100% 0 0);
+  --surface-2: oklch(93% 0.012 250);
+  --border:    oklch(89% 0.012 250);
+  --text:      oklch(25% 0.02 250);
+  --text-dim:  oklch(48% 0.02 250);
+
+  /* 语义色 */
+  --success: oklch(62% 0.15 155);
+  --danger:  oklch(58% 0.2 25);
+
+  /* 4pt 间距体系 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-8: 48px;
+
+  /* 排版 */
+  --text-xs:   12px;
+  --text-sm:   13px;
+  --text-base: 15px;
+  --text-lg:   18px;
+  --text-xl:   22px;
+
+  /* 圆角与阴影（一处 elevation，克制使用） */
+  --radius: 10px;
+  --radius-sm: 7px;
+  --shadow-sm: 0 1px 2px oklch(0% 0 0 / 0.05);
+  --shadow-md: 0 4px 16px oklch(0% 0 0 / 0.08);
+}
+
+/* ---------- 全局基础 ---------- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body, #root { height: 100%; }
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  font-size: var(--text-base);
+  line-height: 1.6;
+  color: var(--text);
+  background: var(--bg);
+  font-kerning: normal;
+  -webkit-font-smoothing: antialiased;
+}
+
+button { font: inherit; color: inherit; cursor: pointer; border: none; background: none; }
+textarea { font: inherit; }
+svg { display: block; }
+
+/* 键盘可达性：焦点环（2px 品牌色） */
+:focus-visible {
+  outline: 2px solid var(--brand-ring);
+  outline-offset: 2px;
+}
+
+/* 滚动条（暗侧栏内浅色滚动条） */
+.task-list::-webkit-scrollbar { width: 6px; }
+.task-list::-webkit-scrollbar-thumb { background: oklch(100% 0 0 / 0.14); border-radius: 3px; }
+.message-list::-webkit-scrollbar { width: 8px; }
+.message-list::-webkit-scrollbar-thumb { background: oklch(0% 0 0 / 0.12); border-radius: 4px; }
+
+/* 降级动画：尊重用户系统设置 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

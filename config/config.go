@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -50,6 +51,14 @@ const (
 	DefaultDevopsIP = "127.0.0.1"
 	// DefaultDevopsPort Eino Dev 调试服务默认监听端口。
 	DefaultDevopsPort = "52538"
+	// DefaultServerHost Web HTTP 服务默认监听地址（0.0.0.0 表示所有网卡）。
+	DefaultServerHost = "0.0.0.0"
+	// DefaultServerPort Web HTTP 服务默认监听端口。
+	DefaultServerPort = "8080"
+	// DefaultServerStaticDir 前端静态资源默认目录（SPA 构建产物）。
+	DefaultServerStaticDir = "./web/dist"
+	// DefaultServerDataDir 会话数据持久化默认目录（每条会话一个 JSON 文件）。
+	DefaultServerDataDir = "./data"
 )
 
 // 支持的数据源类型。
@@ -88,6 +97,20 @@ type Config struct {
 	Log LogConfig `yaml:"log"`
 	// Debug 调试选项。
 	Debug DebugConfig `yaml:"debug"`
+	// Server Web 后端 HTTP API 服务配置。
+	Server ServerConfig `yaml:"server"`
+}
+
+// ServerConfig Web 后端 HTTP API 服务配置。
+type ServerConfig struct {
+	// Host 监听地址，默认 0.0.0.0（所有网卡）。
+	Host string `yaml:"host"`
+	// Port 监听端口（1-65535）。
+	Port string `yaml:"port"`
+	// StaticDir 前端静态资源目录（SPA 构建产物），目录不存在或为空时仅提供 API。
+	StaticDir string `yaml:"static_dir"`
+	// DataDir 会话数据持久化目录，每条会话对应一个 JSON 文件。
+	DataDir string `yaml:"data_dir"`
 }
 
 // ModelConfig 大语言模型配置。
@@ -308,6 +331,18 @@ func (c *Config) applyDefaults() {
 	if c.Debug.Devops.Port == "" {
 		c.Debug.Devops.Port = DefaultDevopsPort
 	}
+	if c.Server.Host == "" {
+		c.Server.Host = DefaultServerHost
+	}
+	if c.Server.Port == "" {
+		c.Server.Port = DefaultServerPort
+	}
+	if c.Server.StaticDir == "" {
+		c.Server.StaticDir = DefaultServerStaticDir
+	}
+	if c.Server.DataDir == "" {
+		c.Server.DataDir = DefaultServerDataDir
+	}
 }
 
 // applyDefaults 为单个数据源填充缺省查询参数。
@@ -339,6 +374,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Retry.MaxAttempts < 0 {
 		return errors.New("retry.max_attempts must not be negative")
+	}
+	if err := c.Server.validate(); err != nil {
+		return err
 	}
 	// 旧单源 datasource 块已废弃：无论 datasources 是否已配置，残留旧块都必须报错提示迁移。
 	if c.Datasource != nil {
@@ -398,6 +436,20 @@ func validateWhitelistEntry(entry string) error {
 		if p == "" {
 			return fmt.Errorf("invalid include_tables entry %q (expected schema.table, schema.*, * or table)", entry)
 		}
+	}
+	return nil
+}
+
+// validate 校验 server 配置：端口必须是 1-65535 的合法整数。
+// 端口为空时跳过校验（缺省值由 applyDefaults 在 Load 时填充），
+// 以便直接构造 Config 校验其他字段的调用不受影响。
+func (s *ServerConfig) validate() error {
+	if s.Port == "" {
+		return nil
+	}
+	port, err := strconv.Atoi(s.Port)
+	if err != nil || port < 1 || port > 65535 {
+		return fmt.Errorf("server.port %q is invalid: must be an integer between 1 and 65535", s.Port)
 	}
 	return nil
 }

@@ -33,6 +33,10 @@
 ```
 .
 ├── cmd/demo/            # CLI 入口
+├── cmd/server/          # Web 后端 HTTP API 服务入口（REST + SSE + 前端静态托管）
+├── server/              # Web 后端：会话 JSON 文件持久化、Chat Runner、REST/SSE Handler
+├── web/                 # 前端工程（React + Vite + TypeScript，构建产物 web/dist）
+│   └── design/          # 前端视觉设计稿（HTML 示意页）
 ├── pipeline/            # 图编排、节点类型、回调日志
 │   ├── graph.go         # compose 构图（节点名注入 RunInfo）
 │   ├── callback.go      # NewCallbackLogger 全局回调处理器
@@ -97,10 +101,28 @@ datasources:
     dsn: "root:123456@tcp(127.0.0.1:3306)/nl2chart_demo?parseTime=true&charset=utf8mb4"
 ```
 
-### 3. 运行
+### 3. 运行（Web 界面）
+
+构建前端并启动 Web 服务（首次需安装前端依赖）：
 
 ```bash
+cd web && npm install && npm run build && cd ..
 go build ./...
+go run ./cmd/server -c config.yaml
+```
+
+启动后访问 `http://localhost:8080`：左侧为任务（会话）列表，右侧为聊天窗口，支持多轮对话、流式输出与图表/表格结果渲染。会话持久化于 `server.data_dir`（默认 `./data`，重启自动恢复）。
+
+开发模式（前端热更新 + 代理到 Go 后端 `:8080`）：
+
+```bash
+go run ./cmd/server -c config.yaml   # 终端 1：后端
+cd web && npm run dev                 # 终端 2：前端 dev server（/api 代理到 8080）
+```
+
+### 3b. 运行（CLI，可选）
+
+```bash
 go run ./cmd/demo -c config.yaml "统计近6个月华东区各产品的销售额"
 ```
 

@@ -57,6 +57,9 @@
 ### D. B4 HTTP API 服务（P1）
 - [ ] D-1 薄 HTTP 层（Gin）：POST /api/query
 - [ ] D-2 错误码与异常响应规范（含澄清交互退化为两步 API 交互）
+- [x] **D-3 Web 后端 HTTP API 服务（net/http + SSE，2026-08-14 已实施）**
+  - 会话 JSON 文件持久化（`server/conversation.go`，临时文件 + os.Rename 原子替换）、Chat Runner（`server/chat.go`，助手文本增量差分 + tool result 事件）、REST/SSE Handler（`server/handler.go`、`server/sse.go`）、服务入口 `cmd/server/main.go`（优雅退出 + SPA fallback）；config 新增 `server:` 配置节（host/port/static_dir/data_dir）；build/vet/test 全绿。
+  - 说明：与原 D-1 的 Gin 方案不同——按任务 spec 采用标准库 net/http 方法路由（Go 1.22+），未引入 Gin；接口形态为 REST 会话管理 + `POST /api/conversations/{id}/chat` SSE 流式对话。
 
 ### E. B18 多数据源与白名单表过滤（P1）— 🚫 已废弃（被下述 O 项 spec 取代）
 > 原 B18 仅规划「MySQL 多实例 + include_tables 元数据收敛」；需求扩展为「多数据库类型（mysql/pg/ck）+ 多源同时载入 + 白名单强制模式」，整体由 [multi-datasource-whitelist](.trae/specs/multi-datasource-whitelist/spec.md) spec 取代，以下 E-1~E-9 不再单独实现。
@@ -123,3 +126,12 @@
 - [ ] P-1 提示词强化（低）：nl2sql/gen_queries 组装 schema 时检测跨源同名表，附加「同名表注意区分」提示；clarify 候选表输出强制限定名
 - [ ] P-2 主源优先级（中）：config 表级 `priority`/`alias` 标记，prompt 高亮主源表；涉及配置结构 + prompt 渲染 + 缓存 hash
 - [ ] P-3 同名表查询审计日志（低）：命中同名表的查询记录其声明源，便于事后审计静默选错源
+
+## 四、Web 前端工程（P1）— 来源：任务「为项目实现 Web 前端 React + Vite + TypeScript 工程」/web（视觉依据 web/design/mockup.html）
+> 与 D 项 B4 HTTP API 服务（后端并行实现中）对接：POST/GET/DELETE /api/conversations、GET messages、POST chat（SSE：text/result/done/error 四类事件）。
+- [x] Q-1 工程脚手架：package.json（dev/build/preview）、vite.config.ts（/api 代理 → :8080、outDir dist）、tsconfig.json、index.html（zh-CN）
+- [x] Q-2 设计令牌与全局样式：src/styles/tokens.css（OKLCH 冷调蓝灰系、品牌蓝、4pt 间距、焦点环、prefers-reduced-motion）+ app.css（暗侧栏/亮聊区/气泡/卡片/流式光标/澄清编号块/空态）
+- [x] Q-3 API 层与 SSE 流式解析：src/api.ts chatStream——fetch POST + ReadableStream + TextDecoder，buffer 按 `\n\n` 切分 `data: ` 事件，onText/onResult/onDone/onError 分发，返回 AbortController 供停止生成
+- [x] Q-4 组件：TaskList（新建/列表/相对时间/删除）、ChatWindow（头部/消息流/输入区/Enter 发送/停止生成）、ChatMessage（分组渲染/内嵌结果）、ChartView（echarts init/setOption/resize）、TableView（截断提示）、ClarifyView（编号块）
+- [x] Q-5 App 状态编排：会话列表/当前会话/消息/流式状态；新建自动切换空窗口、删除后回退最近会话、SSE result 转 kind+payload 消息
+- [x] Q-6 构建验证：npm install（React 19 / Vite 8 / TS 7 / ECharts 6，0 漏洞）+ npm run build 成功产出 web/dist
