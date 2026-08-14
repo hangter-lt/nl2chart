@@ -47,12 +47,15 @@ func TestStateFields(t *testing.T) {
 		Clear:           true,
 		Questions:       []string{"q1"},
 		CandidateTables: []string{"sales", "orders"},
-		SQL:             "SELECT 1",
+		SQL:             ScriptQuery{DataSource: "demo", SQL: "SELECT 1"},
 		Reason:          "r",
 		SqlAttempts:     3,
 	}
 	if st.NL != "统计销售额" || !st.Clear || st.SqlAttempts != 3 {
 		t.Errorf("unexpected State field values: %+v", st)
+	}
+	if st.SQL.DataSource != "demo" || st.SQL.SQL != "SELECT 1" {
+		t.Errorf("unexpected SQL: %+v", st.SQL)
 	}
 	if len(st.History) != 1 || st.History[0].Question != "q" {
 		t.Errorf("unexpected History: %+v", st.History)
@@ -67,7 +70,7 @@ func TestStateFields(t *testing.T) {
 func TestStateJSONSerialization(t *testing.T) {
 	st := &State{
 		NL:              "统计销售额",
-		ScriptQueries:   []string{"SELECT 1", "SELECT 2"},
+		ScriptQueries:   []ScriptQuery{sq("demo", "SELECT 1"), sq("demo", "SELECT 2")},
 		ScriptInputData: []byte(`{"rows":[]}`),
 	}
 	data, err := json.Marshal(st)
@@ -87,7 +90,7 @@ func TestStateJSONSerialization(t *testing.T) {
 	if err := json.Unmarshal(data, &parsed); err != nil {
 		t.Fatalf("json.Unmarshal: %v", err)
 	}
-	if len(parsed.ScriptQueries) != 2 || parsed.ScriptQueries[0] != "SELECT 1" {
+	if len(parsed.ScriptQueries) != 2 || parsed.ScriptQueries[0].DataSource != "demo" || parsed.ScriptQueries[0].SQL != "SELECT 1" {
 		t.Errorf("ScriptQueries after unmarshal = %v", parsed.ScriptQueries)
 	}
 	if len(parsed.ScriptInputData) != 0 {

@@ -28,14 +28,19 @@ import (
 	"nl2chart/sandbox"
 )
 
+// injectedSourceName 是在兼容注入场景下（直接注入 MetaProvider/Executor 而非
+// Registry）为单一数据源注册的名称。仅用于测试桩注入，不构成运行时的默认路由。
+const injectedSourceName = "injected"
+
 // Dependencies 携带可选的外部注入组件。当某个字段为 nil 时，会基于 cfg
 // 自行构建（数据源未配置时则省略对应组件）。
 type Dependencies struct {
 	ChatModel       model.BaseChatModel
-	MetaProvider    datasource.MetaProvider
-	Executor        datasource.Executor
-	MetaCache       datasource.MetaCache    // 可选，未注入时基于 MetaProvider 自动构造
-	SandboxExecutor sandbox.SandboxExecutor // 可选，未注入且 sandbox.enabled 时基于配置自动构造
+	Registry        *datasource.Registry     // 多源注册表，优先使用；未注入时按配置或 MetaProvider/Executor 兼容构建
+	MetaProvider    datasource.MetaProvider  // 兼容注入：Registry 未注入时用于构造单源注册表
+	Executor        datasource.Executor      // 兼容注入：同上
+	MetaCache       datasource.MetaCache     // 可选，未注入时基于注册表各源自动构造 MetaCacheSet
+	SandboxExecutor sandbox.SandboxExecutor  // 可选，未注入且 sandbox.enabled 时基于配置自动构造
 }
 
 // New 基于配置构建并编译整条 NL2Chart 数据流水线，返回可调用的 Eino 图。
@@ -53,61 +58,21 @@ func NewGraph(ctx context.Context, cfg *config.Config) (*compose.Graph[*Query, *
 // 使用，缺失的组件自动基于 cfg 构建（例如未配置 DSN 时不创建数据源，execute 节点
 // 将不可用）。返回的图实例可重复 Compile。
 func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies) (*compose.Graph[*Query, *PipelineOutput], error) {
-	meta := deps.MetaProvider
-	exec := deps.Executor
-	// 元数据提供者或执行器缺失时，按配置补全（默认从 MySQL 数据源构建）。
-	if meta == nil || exec == nil {
-		builtMeta, builtExec, err := buildDataAccess(cfg)
+	// 构建多源注册表：优先注入的 Registry，其次按配置 datasources 构建，
+	// 最后回退到注入的 MetaProvider/Executor 兼容单源场景。
+	registry, err := buildRegistry(cfg, deps)
+	if err != nil {
+		return nil, err
+	}
+
+	// 解析元数据缓存：优先使用注入的 MetaCache，否则基于注册表各源构造
+	// MetaCacheSet（合并视图，以限定名 <源名>.<库名>.<表名> 呈现）。
+	metaCache := deps.MetaCache
+	if metaCache == nil {
+		metaCache, err = buildMetaCacheSet(ctx, cfg, registry)
 		if err != nil {
 			return nil, err
 		}
-		if meta == nil {
-			meta = builtMeta
-		}
-		if exec == nil {
-			exec = builtExec
-		}
-	}
-
-	// 解析元数据缓存：优先使用注入的 MetaCache，否则基于 MetaProvider 构造。
-	metaCache := deps.MetaCache
-	if metaCache == nil {
-		// 从 MetaProvider 构造 MetaCache，需要 schema 名用于缓存文件命名。
-		schema := ""
-		if m, ok := meta.(*datasource.MySQL); ok {
-			schema = m.Schema()
-		}
-		if schema == "" {
-			schema = "default"
-		}
-		// 确定采样配置。SampleCategories 为 *bool：nil 表示默认（true），显式 false 关闭。
-		sampleEnabled := true
-		if cfg.Datasource.MetaCache.SampleCategories != nil {
-			sampleEnabled = *cfg.Datasource.MetaCache.SampleCategories
-		}
-		maxSampleValues := cfg.Datasource.MetaCache.MaxSampleValues
-		if maxSampleValues <= 0 {
-			maxSampleValues = 20
-		}
-		// 构造表描述生成器（使用独立的纯文本模式 ChatModel，
-		// 不要复用主链路的 JSON 模式模型，否则会触发 DeepSeek API
-		// 对 JSON 模式下 prompt 必须包含 "json" 关键字的限制而返回 400）。
-		var enricher datasource.TableEnricher
-		enricherInstance, err := nodes.NewTableEnricher(ctx, cfg)
-		if err != nil {
-			slog.Warn("pipeline: create table enricher failed, continuing without descriptions",
-				slog.Any("err", err))
-		} else {
-			enricher = enricherInstance
-		}
-		mc, err := datasource.NewMetaCache(meta, cfg.Datasource.MetaCache.Dir, schema,
-			datasource.WithCategorySampling(sampleEnabled, maxSampleValues),
-			datasource.WithTableEnricher(enricher),
-		)
-		if err != nil {
-			return nil, fmt.Errorf("pipeline: create meta cache: %w", err)
-		}
-		metaCache = mc
 	}
 
 	// 依次实例化三个 LLM 节点：意图澄清、自然语言转 SQL、图表配置生成。
@@ -150,28 +115,23 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 			return nil, err
 		}
 	} else if cfg.Sandbox.Enabled {
-		sandboxExec, err = nodes.NewSandboxExec(sandbox.NewDockerSandbox(&cfg.Sandbox, &cfg.Datasource))
+		sandboxExec, err = nodes.NewSandboxExec(sandbox.NewDockerSandbox(&cfg.Sandbox))
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	// 数据源执行器：SQL 分支的 execute 节点与 python 分支的 fetch_data 节点
-	// 都依赖它；未配置时直接返回明确错误，避免运行时才暴露缺少数据源。
+	// 数据源执行：SQL 分支的 execute 节点与 python 分支的 fetch_data 节点
+	// 都依赖多源注册表，按查询声明的 data_source 路由到对应源执行。
+	if registry.Len() == 0 {
+		return nil, errors.New("pipeline: no datasource configured (datasources is empty)")
+	}
 	var execute *nodes.ExecuteNode
-	if exec != nil {
-		execute, err = nodes.NewExecute(exec)
-		if err != nil {
-			return nil, err
-		}
+	execute, err = nodes.NewExecute(registry)
+	if err != nil {
+		return nil, err
 	}
-
-	// python 分支需要在沙箱外执行 gen_queries 生成的只读 SQL 并聚合结果，
-	// 因此必须提供 datasource.Executor；未配置时直接返回明确错误。
-	if exec == nil {
-		return nil, errors.New("pipeline: datasource is required for python branch (datasource.dsn is empty)")
-	}
-	fetchData, err := nodes.NewFetchData(exec)
+	fetchData, err := nodes.NewFetchData(registry)
 	if err != nil {
 		return nil, fmt.Errorf("pipeline: create fetch_data node: %w", err)
 	}
@@ -260,7 +220,8 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 		slog.Info("session nl2sql",
 			slog.String("category", logging.CategorySession),
 			slog.String("node", "nl2sql"),
-			slog.String("sql", st.SQL),
+			slog.String("data_source", st.SQL.DataSource),
+			slog.String("sql", st.SQL.SQL),
 			slog.Int("attempts", st.SqlAttempts),
 		)
 		return st, nil
@@ -452,22 +413,83 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies) (co
 	return r, nil
 }
 
-// buildDataAccess 按配置构建数据访问层：配置了 DSN 时创建 MySQL 数据源
-// （同时充当元数据提供者与执行器），否则返回空元数据提供者且不提供执行器。
-func buildDataAccess(cfg *config.Config) (datasource.MetaProvider, datasource.Executor, error) {
-	if cfg.Datasource.DSN != "" {
-		m, err := datasource.NewMySQL(&cfg.Datasource)
-		if err != nil {
-			return nil, nil, fmt.Errorf("pipeline: create mysql datasource: %w", err)
-		}
-		return m, m, nil
+// buildRegistry 构建多源注册表。优先级：
+//  1. 注入的 deps.Registry 直接使用；
+//  2. 按 cfg.Datasources 逐个构造（NewSource 支持 mysql/postgres/clickhouse）；
+//  3. 兼容注入：同时提供 MetaProvider/Executor 时，包装为单源注册表（测试桩）。
+func buildRegistry(cfg *config.Config, deps Dependencies) (*datasource.Registry, error) {
+	if deps.Registry != nil {
+		return deps.Registry, nil
 	}
-	return noopMetaProvider{}, nil, nil
+	if deps.MetaProvider != nil && deps.Executor != nil {
+		registry := datasource.NewRegistry()
+		if err := registry.Add(&datasource.Source{
+			Name: injectedSourceName,
+			Type: config.TypeMySQL,
+			Meta: deps.MetaProvider,
+			Exec: deps.Executor,
+		}); err != nil {
+			return nil, fmt.Errorf("pipeline: register injected datasource: %w", err)
+		}
+		return registry, nil
+	}
+	registry := datasource.NewRegistry()
+	for i := range cfg.Datasources {
+		src, err := datasource.NewSource(&cfg.Datasources[i])
+		if err != nil {
+			return nil, fmt.Errorf("pipeline: create datasource: %w", err)
+		}
+		if err := registry.Add(src); err != nil {
+			return nil, fmt.Errorf("pipeline: register datasource: %w", err)
+		}
+	}
+	if registry.Len() == 0 {
+		return nil, errors.New("pipeline: no datasource configured (datasources is empty)")
+	}
+	return registry, nil
 }
 
-// noopMetaProvider 是未配置数据源时的空元数据提供者，始终返回空表列表。
-type noopMetaProvider struct{}
+// buildMetaCacheSet 基于注册表各源构造 MetaCacheSet（合并视图），每个源子缓存
+// 文件按 <dir>/<源名>-<schema>.json 隔离命名，避免多源同库冲突。
+func buildMetaCacheSet(ctx context.Context, cfg *config.Config, registry *datasource.Registry) (*datasource.MetaCacheSet, error) {
+	// 确定采样配置。SampleCategories 为 *bool：nil 表示默认（true），显式 false 关闭。
+	sampleEnabled := true
+	if cfg.MetaCache.SampleCategories != nil {
+		sampleEnabled = *cfg.MetaCache.SampleCategories
+	}
+	maxSampleValues := cfg.MetaCache.MaxSampleValues
+	if maxSampleValues <= 0 {
+		maxSampleValues = config.DefaultMaxSampleValues
+	}
 
-func (noopMetaProvider) GetTables(ctx context.Context) ([]*datasource.TableMeta, error) {
-	return []*datasource.TableMeta{}, nil
+	// 构造表描述生成器（使用独立的纯文本模式 ChatModel，
+	// 不要复用主链路的 JSON 模式模型，否则会触发 DeepSeek API
+	// 对 JSON 模式下 prompt 必须包含 "json" 关键字的限制而返回 400）。
+	var enricher datasource.TableEnricher
+	enricherInstance, err := nodes.NewTableEnricher(ctx, cfg)
+	if err != nil {
+		slog.Warn("pipeline: create table enricher failed, continuing without descriptions",
+			slog.Any("err", err))
+	} else {
+		enricher = enricherInstance
+	}
+
+	caches := make(map[string]datasource.MetaCache, registry.Len())
+	for _, name := range registry.Names() {
+		src := registry.Get(name)
+		schema := src.Schema
+		if schema == "" {
+			schema = "default"
+		}
+		mc, err := datasource.NewMetaCache(src.Meta, cfg.MetaCache.Dir, name, schema,
+			datasource.WithWhitelist(src.Whitelist),
+			datasource.WithCategorySampling(sampleEnabled, maxSampleValues),
+			datasource.WithTableEnricher(enricher),
+		)
+		if err != nil {
+			return nil, fmt.Errorf("pipeline: create meta cache for source %q: %w", name, err)
+		}
+		caches[name] = mc
+	}
+	return datasource.NewMetaCacheSet(caches), nil
 }

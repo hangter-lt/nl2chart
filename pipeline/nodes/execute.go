@@ -11,29 +11,39 @@ import (
 	"nl2chart/datasource"
 )
 
-// ExecuteNode 负责执行 nl2sql 生成的 SQL，并把查询结果回填到 State.Result。
+// ExecuteNode 负责执行 nl2sql 生成的 SQL，并按声明的 data_source 路由到
+// 对应数据源执行，把查询结果回填到 State.Result。
 type ExecuteNode struct {
-	exec datasource.Executor
+	registry *datasource.Registry
 }
 
-// NewExecute 创建执行节点；exec 必须非 nil。
-func NewExecute(exec datasource.Executor) (*ExecuteNode, error) {
-	if exec == nil {
-		return nil, errors.New("execute: executor is nil")
+// NewExecute 创建执行节点；registry 必须非 nil。
+func NewExecute(registry *datasource.Registry) (*ExecuteNode, error) {
+	if registry == nil {
+		return nil, errors.New("execute: registry is nil")
 	}
-	return &ExecuteNode{exec: exec}, nil
+	return &ExecuteNode{registry: registry}, nil
 }
 
-// Invoke 执行 SQL：执行前再次校验 SQL 合法性，查询结果写入 st.Result。
+// Invoke 执行 SQL：先校验 data_source 与 SQL 合法性，再按声明源路由执行，
+// 查询结果写入 st.Result。
 func (n *ExecuteNode) Invoke(ctx context.Context, st *State) (*State, error) {
-	if st == nil || strings.TrimSpace(st.SQL) == "" {
+	if st == nil || strings.TrimSpace(st.SQL.SQL) == "" {
 		return nil, errors.New("execute: sql is empty")
+	}
+	if st.SQL.DataSource == "" {
+		return nil, errors.New("execute: data_source 缺失，请声明目标数据源")
+	}
+	source := n.registry.Get(st.SQL.DataSource)
+	if source == nil {
+		return nil, fmt.Errorf("execute: datasource not found: %s", st.SQL.DataSource)
 	}
 
 	// 执行前二次校验，防止非查询类 SQL（如 DDL/DML）被下发到数据源。
-	if err := datasource.ValidateSQL(st.SQL); err != nil {
+	if err := datasource.ValidateSQL(st.SQL.SQL); err != nil {
 		logSQL("execute", "validate_rejected", slog.LevelWarn,
-			slog.String("sql", st.SQL),
+			slog.String("data_source", st.SQL.DataSource),
+			slog.String("sql", st.SQL.SQL),
 			slog.String("error", err.Error()),
 		)
 		return nil, fmt.Errorf("execute: validate sql: %w", err)
@@ -41,10 +51,11 @@ func (n *ExecuteNode) Invoke(ctx context.Context, st *State) (*State, error) {
 
 	start := time.Now()
 
-	result, err := n.exec.Query(ctx, st.SQL)
+	result, err := source.Exec.Query(ctx, st.SQL.SQL)
 	if err != nil {
 		logSQL("execute", "error", slog.LevelError,
-			slog.String("sql", st.SQL),
+			slog.String("data_source", st.SQL.DataSource),
+			slog.String("sql", st.SQL.SQL),
 			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 			slog.String("error", err.Error()),
 		)
@@ -52,7 +63,8 @@ func (n *ExecuteNode) Invoke(ctx context.Context, st *State) (*State, error) {
 	}
 
 	logSQL("execute", "done", slog.LevelInfo,
-		slog.String("sql", st.SQL),
+		slog.String("data_source", st.SQL.DataSource),
+		slog.String("sql", st.SQL.SQL),
 		slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 		slog.Int("rows", len(result.Rows)),
 		slog.Int64("total_count", result.TotalCount),

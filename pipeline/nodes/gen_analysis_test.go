@@ -60,7 +60,7 @@ func TestGenAnalysisNodeSuccess(t *testing.T) {
 	st := &State{
 		NL:              "各区域销售额",
 		CandidateTables: []string{"sales"},
-		ScriptQueries:   []string{"SELECT region, amount FROM sales"},
+		ScriptQueries:   []ScriptQuery{sq("demo", "SELECT region, amount FROM sales")},
 		ScriptInputData: []byte(`{"queries":[{"name":"q0","columns":["region","amount"],"rows":[["华东",128000]],"types":["string","number"]}]}`),
 	}
 	st, err = n.Invoke(context.Background(), st)
@@ -104,7 +104,7 @@ func TestGenAnalysisNodeDBDriverRejectedRetries(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewGenAnalysis: %v", err)
 		}
-		st := &State{NL: "查一下", ScriptQueries: []string{"SELECT 1"}, ScriptInputData: []byte("{}")}
+		st := &State{NL: "查一下", ScriptQueries: []ScriptQuery{sq("demo", "SELECT 1")}, ScriptInputData: []byte("{}")}
 		st, err = n.Invoke(context.Background(), st)
 		if err != nil {
 			t.Fatalf("Invoke: %v", err)
@@ -135,7 +135,7 @@ func TestGenAnalysisNodeRejectedImportRetries(t *testing.T) {
 		t.Fatalf("NewGenAnalysis: %v", err)
 	}
 
-	st := &State{NL: "查一下", ScriptQueries: []string{"SELECT 1"}, ScriptInputData: []byte("{}")}
+	st := &State{NL: "查一下", ScriptQueries: []ScriptQuery{sq("demo", "SELECT 1")}, ScriptInputData: []byte("{}")}
 	st, err = n.Invoke(context.Background(), st)
 	if err != nil {
 		t.Fatalf("Invoke: %v", err)
@@ -164,7 +164,7 @@ func TestGenAnalysisNodeDisallowedSubprocess(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewGenAnalysis: %v", err)
 		}
-		st := &State{NL: "查一下", ScriptQueries: []string{"SELECT 1"}, ScriptInputData: []byte("{}")}
+		st := &State{NL: "查一下", ScriptQueries: []ScriptQuery{sq("demo", "SELECT 1")}, ScriptInputData: []byte("{}")}
 		if _, err := n.Invoke(context.Background(), st); err == nil {
 			t.Errorf("Invoke with output %s should fail on subprocess call, got nil error", out)
 		}
@@ -188,7 +188,7 @@ func TestGenAnalysisNodeEmptyScriptFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewGenAnalysis: %v", err)
 	}
-	st := &State{NL: "查一下", ScriptQueries: []string{"SELECT 1"}, ScriptInputData: []byte("{}")}
+	st := &State{NL: "查一下", ScriptQueries: []ScriptQuery{sq("demo", "SELECT 1")}, ScriptInputData: []byte("{}")}
 	st, err = n.Invoke(context.Background(), st)
 	if err != nil {
 		t.Fatalf("Invoke: %v", err)
@@ -236,7 +236,7 @@ func TestGenAnalysisNodeInvalidInput(t *testing.T) {
 		t.Fatalf("NewGenAnalysis: %v", err)
 	}
 
-	if _, err := n.Invoke(context.Background(), &State{ScriptQueries: []string{"SELECT 1"}}); err == nil {
+	if _, err := n.Invoke(context.Background(), &State{ScriptQueries: []ScriptQuery{sq("demo", "SELECT 1")}}); err == nil {
 		t.Error("Invoke with empty NL should fail, got nil error")
 	}
 	if _, err := n.Invoke(context.Background(), nil); err == nil {
@@ -377,7 +377,7 @@ func TestGenAnalysisNodeHistoryPassed(t *testing.T) {
 	st := &State{
 		NL:              "聚类",
 		History:         []QA{{Question: "上次问了什么", Answer: "回答了聚类"}},
-		ScriptQueries:   []string{"SELECT 1"},
+		ScriptQueries:   []ScriptQuery{sq("demo", "SELECT 1")},
 		ScriptInputData: []byte("{}"),
 	}
 	if _, err := n.Invoke(context.Background(), st); err != nil {
@@ -402,7 +402,7 @@ func TestGenAnalysisNodeMarkdownOutputExtracted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewGenAnalysis: %v", err)
 	}
-	st := &State{NL: "查一下", ScriptQueries: []string{"SELECT 1"}, ScriptInputData: []byte("{}")}
+	st := &State{NL: "查一下", ScriptQueries: []ScriptQuery{sq("demo", "SELECT 1")}, ScriptInputData: []byte("{}")}
 	st, err = n.Invoke(context.Background(), st)
 	if err != nil {
 		t.Fatalf("Invoke should succeed with md fenced output, got %v", err)

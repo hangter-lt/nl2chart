@@ -9,9 +9,11 @@
 
 ## 零、灵机一现（人工维护）
 
-- [ ] 1. 根据已知表给统计建议
+- [ ] 1. 根据已知表给统计建议,等前端完成后
 - [ ] 2. 支持输出表格
 - [ ] 3. SQL防超时，防内容过多
+- [ ] 4. 防注入
+- [ ] 5. 单条sql走sql模式，多条时及跨库查询走脚本
 
 
 ## 一、近期遗留优化（已实施方案的收尾项，改动小、收益明确）
@@ -55,16 +57,31 @@
 - [ ] D-1 薄 HTTP 层（Gin）：POST /api/query
 - [ ] D-2 错误码与异常响应规范（含澄清交互退化为两步 API 交互）
 
-### E. B18 多数据源与白名单表过滤（P1）— tasks.md 有 9 个子任务明细
-- [ ] E-1 配置层改造：多数据源结构 `datasources: []SourceConfig`，保留旧 `datasource` 字段向后兼容
-- [ ] E-2 `include_tables` 白名单约定（`db.table` / `*` 通配 / 空=全量）
-- [ ] E-3 配置校验（name 唯一、type 支持集合、白名单格式、默认数据源标记）
-- [ ] E-4 datasource 注册表：按名称路由，`NewMySQL` 多实例、统一 Close、按名取 MetaProvider/Executor
-- [ ] E-5 `datasource/meta.go` 白名单过滤（schemas 限定 + include_tables 交集）
-- [ ] E-6 `pipeline/types.go` `Query.DataSource` 字段 + 节点按数据源选用
-- [ ] E-7 MetaCache 多数据源适配（缓存文件按 `数据源名-schema` 隔离）
-- [ ] E-8 配置示例与 TUTORIAL 文档更新
-- [ ] E-9 测试覆盖（旧配置兼容、多源多 schema、通配解析、校验失败用例）
+### E. B18 多数据源与白名单表过滤（P1）— 🚫 已废弃（被下述 O 项 spec 取代）
+> 原 B18 仅规划「MySQL 多实例 + include_tables 元数据收敛」；需求扩展为「多数据库类型（mysql/pg/ck）+ 多源同时载入 + 白名单强制模式」，整体由 [multi-datasource-whitelist](.trae/specs/multi-datasource-whitelist/spec.md) spec 取代，以下 E-1~E-9 不再单独实现。
+- [x] E-1 配置层改造：多数据源结构 `datasources: []SourceConfig`（纳入 O 项；O 项按用户决策采用仅新结构，不做旧 `datasource` 向后兼容）
+- [x] E-2 `include_tables` 白名单约定（`db.table` / `*` 通配 / 空=全量）（纳入 O 项）
+- [x] E-3 配置校验（name 唯一、type 支持集合、白名单格式、默认数据源标记）（纳入 O 项）
+- [x] E-4 datasource 注册表：按名称路由，`NewMySQL` 多实例、统一 Close、按名取 MetaProvider/Executor（纳入 O 项）
+- [x] E-5 `datasource/meta.go` 白名单过滤（schemas 限定 + include_tables 交集）（纳入 O 项）
+- [x] E-6 `pipeline/types.go` `Query.DataSource` 字段 + 节点按数据源选用（纳入 O 项）
+- [x] E-7 MetaCache 多数据源适配（缓存文件按 `数据源名-schema` 隔离）（纳入 O 项）
+- [x] E-8 配置示例与 TUTORIAL 文档更新（纳入 O 项）
+- [x] E-9 测试覆盖（旧配置兼容、多源多 schema、通配解析、校验失败用例）（纳入 O 项）
+
+### O. 多数据库类型 + 多数据源 + 白名单模式（P1）— 来源：[.trae/specs/multi-datasource-whitelist/spec.md](.trae/specs/multi-datasource-whitelist/spec.md)
+> 支持 mysql/pg/ck 多数据库类型；系统同时载入多个数据源，**无默认数据源，所有数据源都参与运算**，查询显式声明 `data_source` 并按声明路由执行；数据源可开启白名单模式，仅白名单表可被系统查询（元数据收敛 + 查询期强制校验双保险）。配置采用**仅新结构**（`datasources` 列表，旧 `datasource` 单源块废弃，有意的 BREAKING 变更）。任务明细见 [tasks.md](.trae/specs/multi-datasource-whitelist/tasks.md)（9 个 Task），待用户批准 spec 后开工。
+- [x] O-1 Task 1 配置层改造（SourceConfig + 校验 + 旧块迁移提示）
+- [x] O-2 Task 2 白名单工具（Whitelist 匹配 + ValidateSQLTables 表引用校验）
+- [x] O-3 Task 3 数据源共享层与注册表（Registry + MetaCacheSet 合并视图 + WhitelistExecutor）
+- [x] O-4 Task 4 PostgreSQL 数据源（pgx stdlib）
+- [x] O-5 Task 5 ClickHouse 数据源（clickhouse-go/v2）
+- [x] O-6 Task 6 查询契约与执行路由（ScriptQuery{DataSource,SQL} + 按源路由）
+- [x] O-7 Task 7 图装配与入口（Registry 注入 + 沙箱签名调整）
+- [x] O-8 Task 8 文档与示例（config.example.yaml / README / TUTORIAL + 迁移指引）
+- [x] O-9 Task 9 Backlog 同步与全量回归（build/vet/test 全绿，已通过）
+- [x] O-10 PG 测试数据扩充：schema_pg.sql 新增内容媒体域（articles / article_daily_views）与气象观测域（weather_stations / weather_observations）4 张表，与 MySQL 内容完全无关，已导入本地 PG 库；config.yaml 中 pg 白名单同步放行新表（验证多源下按 data_source 区分选源）
+- [x] O-11 修复：MetaCache 缓存命中判断未纳入白名单，include_tables 变更后元数据不重建；已为 Whitelist 增加 Signature() 并写入缓存文件（whitelist 字段），命中条件改为 hash 一致 && 白名单签名一致（config.Validate 补上旧 datasource 块 deprecated 检测，回归全绿）
 
 ### F. B2 对话式多轮修改（P1，部分）
 - [ ] F-1 B2-2 上下文管理：历史问题/结果/图表浓缩注入提示词
@@ -102,3 +119,9 @@
 
 ### N. B11 缓存（P3）
 - [ ] N-1 SQL 结果 / option 结果缓存（按问题 hash）
+
+### P. 跨源同名表选源增强（P2）— 来源：多数据源上线后场景分析（2026-08-13 chat）
+> 场景：不同数据源存在同名表（如两边都有 `public.orders`）且内容各自独立。系统已用限定名 `<源名>.<库名>.<表名>` 区分，不会冲突；残留风险是 LLM 选错源时为**静默语义错误**（`data_source` 合法、SQL 正常执行、返回另一库真实数据，无感知）。短期可先用白名单收敛 + 表描述引导（零成本，已支持）；以下为候选增强。
+- [ ] P-1 提示词强化（低）：nl2sql/gen_queries 组装 schema 时检测跨源同名表，附加「同名表注意区分」提示；clarify 候选表输出强制限定名
+- [ ] P-2 主源优先级（中）：config 表级 `priority`/`alias` 标记，prompt 高亮主源表；涉及配置结构 + prompt 渲染 + 缓存 hash
+- [ ] P-3 同名表查询审计日志（低）：命中同名表的查询记录其声明源，便于事后审计静默选错源

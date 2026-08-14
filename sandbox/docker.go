@@ -57,9 +57,6 @@ type DockerSandbox struct {
 	scriptDir string
 	// keepScripts 宿主留痕运行目录保留最近次数，超限自动清理最旧的。
 	keepScripts int
-	// dsn 系统数据源 DSN（go-sql-driver 格式），保留字段用于配置兼容，
-	// 不再向容器注入 DB_PASSWORD/DB_DSN 环境变量。
-	dsn string
 	// lastScript 最近一次执行写入的宿主脚本绝对路径（位于运行目录内，审计用，
 	// 供 State.ScriptFile 读取）。
 	lastScript string
@@ -67,7 +64,8 @@ type DockerSandbox struct {
 
 // NewDockerSandbox 根据配置创建 Docker 沙箱执行器。缺省字段回退到默认值，
 // 其中脚本保留目录默认为 ./scripts（当前工作目录下的 scripts 子目录）。
-func NewDockerSandbox(cfg *config.SandboxConfig, dscfg *config.DatasourceConfig) *DockerSandbox {
+// 沙箱仅做纯数据分析，不向容器注入任何数据库凭据。
+func NewDockerSandbox(cfg *config.SandboxConfig) *DockerSandbox {
 	s := &DockerSandbox{}
 	if cfg != nil {
 		s.image = cfg.DockerImage
@@ -78,15 +76,6 @@ func NewDockerSandbox(cfg *config.SandboxConfig, dscfg *config.DatasourceConfig)
 		s.maxOutputBytes = cfg.MaxOutputBytes
 		s.keepScripts = cfg.KeepScripts
 		s.scriptDir = cfg.ScriptDir
-	}
-	if dscfg != nil {
-		// 优先使用 sandbox_dsn（沙箱容器内视角的连接串，如 host.docker.internal），
-		// 未配置时回退到主 DSN。
-		if dscfg.SandboxDSN != "" {
-			s.dsn = dscfg.SandboxDSN
-		} else {
-			s.dsn = dscfg.DSN
-		}
 	}
 	// 默认值兜底。
 	if s.image == "" {

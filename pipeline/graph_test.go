@@ -29,9 +29,12 @@ const fakePythonSelectSQL = "SELECT region, product, amount FROM sales"
 // fakeGenQueriesJSON 构造 gen_queries 节点要求的结构化输出 JSON（queries + reason）。
 var fakeGenQueriesJSON = func() string {
 	out := struct {
-		Queries []string `json:"queries"`
-		Reason  string   `json:"reason"`
-	}{Queries: []string{fakePythonSelectSQL}, Reason: "按区域、产品、销售额预取聚类所需数据"}
+		Queries []nodes.ScriptQuery `json:"queries"`
+		Reason  string              `json:"reason"`
+	}{Queries: []nodes.ScriptQuery{{
+		DataSource: "injected",
+		SQL:        fakePythonSelectSQL,
+	}}, Reason: "按区域、产品、销售额预取聚类所需数据"}
 	b, err := json.Marshal(out)
 	if err != nil {
 		panic(err)
@@ -93,7 +96,7 @@ func branchModel(mode string) *fakeChatModel {
 			case strings.Contains(s, "SQL 专家") && strings.Contains(s, "queries"):
 				return fakeGenQueriesJSON
 			case strings.Contains(s, "SQL 专家"):
-				return `{"sql": "` + fakeSQL + `", "reason": "test sql"}`
+				return `{"data_source": "injected", "sql": "` + fakeSQL + `", "reason": "test sql"}`
 			case strings.Contains(s, "数据可视化专家"):
 				return fakeOptionJSON
 			}
@@ -113,8 +116,8 @@ func newBranchConfig() *config.Config {
 			Name:        "fake",
 			Temperature: 0.1,
 		},
-		Datasource: config.DatasourceConfig{
-			DSN: "reader:secret@tcp(127.0.0.1:3306)/nl2chart_demo",
+		Datasources: []config.SourceConfig{
+			{Name: "demo", Type: config.TypeMySQL, DSN: "reader:secret@tcp(127.0.0.1:3306)/nl2chart_demo"},
 		},
 		Retry: config.RetryConfig{MaxAttempts: 0},
 		Sandbox: config.SandboxConfig{
@@ -241,17 +244,21 @@ func TestGraphBranchPythonEndToEnd(t *testing.T) {
 
 	// fetch_data 应把 fake 数据源返回的结果序列化后注入沙箱。
 	type expectedQueryData struct {
-		Name    string   `json:"name"`
-		Columns []string `json:"columns"`
-		Rows    [][]any  `json:"rows"`
-		Types   []string `json:"types"`
+		Name       string   `json:"name"`
+		Source     string   `json:"source"`
+		Columns    []string `json:"columns"`
+		Rows       [][]any  `json:"rows"`
+		Types      []string `json:"types"`
+		TotalCount int64    `json:"total_count"`
 	}
 	expectedData, err := json.Marshal(map[string][]expectedQueryData{
 		"queries": {{
-			Name:    "q0",
-			Columns: newSmokeDatasource().result.Columns,
-			Rows:    newSmokeDatasource().result.Rows,
-			Types:   []string{"string", "string", "number"},
+			Name:       "q0",
+			Source:     "injected",
+			Columns:    newSmokeDatasource().result.Columns,
+			Rows:       newSmokeDatasource().result.Rows,
+			Types:      []string{"string", "string", "number"},
+			TotalCount: newSmokeDatasource().result.TotalCount,
 		}},
 	})
 	if err != nil {
@@ -347,7 +354,7 @@ func TestGraphBranchPythonSmokeWithRealDocker(t *testing.T) {
 	cfg.Sandbox.CPULimit = 1
 	cfg.Sandbox.KeepScripts = 3
 
-	realSbx := sandbox.NewDockerSandbox(&cfg.Sandbox, &cfg.Datasource)
+	realSbx := sandbox.NewDockerSandbox(&cfg.Sandbox)
 	realSbx.LastScriptPath() // placeholder: 避免静态检查未使用
 
 	// 构造与 branchModel 类似但 gen_analysis 返回仅标准库脚本的假模型。

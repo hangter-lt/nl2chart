@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -15,6 +16,8 @@ import (
 // 获取（MetaProvider）能力。它维护两个连接池：queryDB 用于执行查询，
 // metaDB 用于读取 information_schema 元数据。
 type MySQL struct {
+	// name 数据源名称（SourceConfig.Name），用于填充 TableMeta.Source。
+	name string
 	// queryDB 执行只读查询的连接池。
 	queryDB *sql.DB
 	// metaDB 读取表结构元数据的连接池。
@@ -29,8 +32,17 @@ type MySQL struct {
 	maxConcurrency int
 }
 
+// newMySQLSource 构建 MySQL 数据源 Source 实例（含白名单包装）。
+func newMySQLSource(cfg *config.SourceConfig) (*Source, error) {
+	m, err := NewMySQL(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return buildSource(cfg, m, m, m.schema)
+}
+
 // NewMySQL 根据配置创建 MySQL 数据源实例。
-func NewMySQL(cfg *config.DatasourceConfig) (*MySQL, error) {
+func NewMySQL(cfg *config.SourceConfig) (*MySQL, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("mysql: datasource config is nil")
 	}
@@ -91,6 +103,7 @@ func NewMySQL(cfg *config.DatasourceConfig) (*MySQL, error) {
 	applyPool(metaDB, cfg)
 
 	return &MySQL{
+		name:           cfg.Name,
 		queryDB:        queryDB,
 		metaDB:         metaDB,
 		schema:         parsed.DBName,
@@ -113,7 +126,7 @@ func normalizeDSN(dsn string) (string, error) {
 }
 
 // applyPool 为连接池设置并发上限与连接生命周期。
-func applyPool(db *sql.DB, cfg *config.DatasourceConfig) {
+func applyPool(db *sql.DB, cfg *config.SourceConfig) {
 	maxConcurrency := cfg.MaxConcurrency
 	if maxConcurrency <= 0 {
 		maxConcurrency = config.DefaultMaxConcurrency
@@ -141,7 +154,24 @@ func (m *MySQL) Query(ctx context.Context, sqlStr string) (*QueryResult, error) 
 	if err := ValidateSQL(sqlStr); err != nil {
 		return nil, err
 	}
-	return execQuery(ctx, m.queryDB, sqlStr, m.maxRows, m.timeout)
+	return execQuery(ctx, m.queryDB, sqlStr, m.maxRows, m.timeout, classifyDataType)
+}
+
+// mysqlIdent 将 schema/table/column 渲染为 MySQL 标识符（反引号包裹），
+// 用于采样等动态 SQL 的标识符安全引用。
+func mysqlIdent(schema, table, column string) string {
+	q := func(s string) string { return "`" + s + "`" }
+	var parts []string
+	if schema != "" {
+		parts = append(parts, q(schema))
+	}
+	if table != "" {
+		parts = append(parts, q(table))
+	}
+	if column != "" {
+		parts = append(parts, q(column))
+	}
+	return strings.Join(parts, ".")
 }
 
 // Close 关闭查询与元数据两个连接池，返回第一个遇到的关闭错误。

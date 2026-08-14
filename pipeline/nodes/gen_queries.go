@@ -18,29 +18,32 @@ import (
 )
 
 // genQueriesSystemPrompt 是查询生成节点的系统提示，要求 LLM 输出
-// {"queries": []string, "reason": string} 形式的 JSON。
-// queries 为在主链路沙箱外执行的 1~N 条只读 SELECT SQL，用于预取分析所需
-// 数据。
+// {"queries": [{"data_source": string, "sql": string}], "reason": string}
+// 形式的 JSON。queries 为在主链路沙箱外执行的 1~N 条只读 SELECT SQL，
+// 每条显式声明目标数据源，用于按源路由预取分析所需数据。
 const genQueriesSystemPrompt = `你是数据可视化系统的 SQL 专家。请把用户的自然语言请求转换为：
 一到多条只读 SELECT SQL（queries），用于在沙箱外预先取回分析所需数据。
 
 【queries 要求】
 - queries 必须包含至少一条 SELECT SQL，可为多条；所有 SQL 必须是只读查询，仅用于取数；
 - 不允许出现 DELETE、UPDATE、INSERT、DROP、ALTER、CREATE、TRUNCATE 等写入/定义类语句；
-- SQL 中严禁出现任何密码、连接串等敏感信息。
+- SQL 中严禁出现任何密码、连接串等敏感信息；
+- 每条查询必须声明目标数据源：data_source 为已载入数据源名（取自表结构概览中表全名 <源名>.<库名>.<表名> 的第一段），sql 使用该数据源本地方言名（不加源前缀）。
 
 【输出格式】
 输出一个 JSON 对象，且必须恰好包含两个字段：
-  - queries 字段：字符串数组，每条元素是一条只读 SELECT SQL
+  - queries 字段：对象数组，每个元素含两个字段：
+    - "data_source"：字符串，目标数据源名称
+    - "sql"：字符串，只读 SELECT SQL
   - reason 字段：字符串，简要说明这些查询如何回答用户请求
 
 只输出 JSON 对象本身，不要使用 markdown 代码块，不要附带任何解释。`
 
 // genQueriesResult 是 gen_queries 节点要求 LLM 返回的结构化输出：生成的
-// 只读 SELECT SQL 列表及其生成理由。
+// 只读 SELECT SQL 列表（各条携带目标数据源）及其生成理由。
 type genQueriesResult struct {
-	Queries []string `json:"queries"`
-	Reason  string   `json:"reason"`
+	Queries []ScriptQuery `json:"queries"`
+	Reason  string        `json:"reason"`
 }
 
 // GenQueriesNode 是查询生成节点：结合候选表完整结构，把用户请求转换为
@@ -154,7 +157,7 @@ func (n *GenQueriesNode) Invoke(ctx context.Context, st *State) (*State, error) 
 		retryHint := ""
 		if lastErr != nil {
 			retryHint = fmt.Sprintf(
-				"上一次生成的查询被拒绝：%v。请只输出一个合法的 JSON 对象 {\"queries\": []string, \"reason\": string}；queries 必须包含至少一条 SELECT SQL。", lastErr)
+				"上一次生成的查询被拒绝：%v。请只输出一个合法的 JSON 对象 {\"queries\": [{\"data_source\": string, \"sql\": string}], \"reason\": string}；queries 必须包含至少一条 SELECT SQL，且每条 sql 合法、data_source 必须为已载入数据源名。", lastErr)
 		}
 		return generateOnce(ctx, messages, retryHint)
 	})
@@ -169,18 +172,21 @@ func (n *GenQueriesNode) Invoke(ctx context.Context, st *State) (*State, error) 
 }
 
 // validateQueries 校验 LLM 生成的 queries 至少包含一条 SQL，且每条 SQL
-// 以 SELECT 开头（忽略前导空白，大小写不敏感）。
-func validateQueries(queries []string) error {
+// 携带非空 data_source 并以 SELECT 开头（忽略前导空白，大小写不敏感）。
+func validateQueries(queries []ScriptQuery) error {
 	if len(queries) == 0 {
 		return errors.New("queries 为空，必须至少包含一条 SELECT SQL")
 	}
 	for i, q := range queries {
-		trimmed := strings.TrimSpace(q)
+		if strings.TrimSpace(q.DataSource) == "" {
+			return fmt.Errorf("queries[%d] 缺少 data_source", i)
+		}
+		trimmed := strings.TrimSpace(q.SQL)
 		if trimmed == "" {
-			return fmt.Errorf("queries[%d] 为空字符串", i)
+			return fmt.Errorf("queries[%d] 的 sql 为空字符串", i)
 		}
 		if !strings.HasPrefix(strings.ToUpper(trimmed), "SELECT") {
-			return fmt.Errorf("queries[%d] 不是 SELECT 查询: %q", i, q)
+			return fmt.Errorf("queries[%d] 不是 SELECT 查询: %q", i, q.SQL)
 		}
 	}
 	return nil

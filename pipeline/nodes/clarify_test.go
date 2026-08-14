@@ -51,7 +51,7 @@ func TestBuildClarifyMessages(t *testing.T) {
 	if !strings.Contains(msgs[0].Content, "candidate_tables") {
 		t.Errorf("system message should mention candidate_tables, got:\n%s", msgs[0].Content)
 	}
-	if !strings.Contains(msgs[0].Content, "TABLE nl2chart_demo.sales -- 销售明细表 (2 columns, keywords: 区域,销售额)") {
+	if !strings.Contains(msgs[0].Content, "TABLE demo.nl2chart_demo.sales -- 销售明细表 (2 columns, keywords: 区域,销售额)") {
 		t.Errorf("system message should contain manifest header, got:\n%s", msgs[0].Content)
 	}
 	// manifest 模式下不应出现完整列结构。

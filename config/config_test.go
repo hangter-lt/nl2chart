@@ -20,6 +20,12 @@ func writeTempConfig(t *testing.T, content string) string {
 	return path
 }
 
+// minimalModel 返回满足校验的 model 配置 YAML 片段。
+const minimalModel = "model:\n  api_key: fake-key\n  base_url: https://api.example.com\n"
+
+// minimalDatasource 返回一个满足校验的单个数据源 YAML 片段。
+const minimalDatasource = "datasources:\n  - name: demo\n    type: mysql\n    dsn: \"user:pass@tcp(127.0.0.1:3306)/demo\"\n"
+
 // TestDurationUnmarshal 验证合法的时长字符串可被解析为 Duration
 func TestDurationUnmarshal(t *testing.T) {
 	cases := []struct {
@@ -67,11 +73,7 @@ func TestDurationMarshal(t *testing.T) {
 
 // TestLoadAppliesDefaults 验证未显式配置的字段被填充默认值
 func TestLoadAppliesDefaults(t *testing.T) {
-	path := writeTempConfig(t, `
-model:
-  api_key: fake-key
-  base_url: https://api.example.com
-`)
+	path := writeTempConfig(t, minimalModel+minimalDatasource)
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -86,14 +88,15 @@ model:
 	if cfg.Model.Temperature != DefaultTemperature {
 		t.Errorf("temperature = %v, want %v", cfg.Model.Temperature, DefaultTemperature)
 	}
-	if cfg.Datasource.MaxRows != DefaultMaxRows {
-		t.Errorf("max_rows = %d, want %d", cfg.Datasource.MaxRows, DefaultMaxRows)
+	ds := cfg.Datasources[0]
+	if ds.MaxRows != DefaultMaxRows {
+		t.Errorf("max_rows = %d, want %d", ds.MaxRows, DefaultMaxRows)
 	}
-	if time.Duration(cfg.Datasource.QueryTimeout) != DefaultQueryTimeout {
-		t.Errorf("query_timeout = %v, want %v", time.Duration(cfg.Datasource.QueryTimeout), DefaultQueryTimeout)
+	if time.Duration(ds.QueryTimeout) != DefaultQueryTimeout {
+		t.Errorf("query_timeout = %v, want %v", time.Duration(ds.QueryTimeout), DefaultQueryTimeout)
 	}
-	if cfg.Datasource.MaxConcurrency != DefaultMaxConcurrency {
-		t.Errorf("max_concurrency = %d, want %d", cfg.Datasource.MaxConcurrency, DefaultMaxConcurrency)
+	if ds.MaxConcurrency != DefaultMaxConcurrency {
+		t.Errorf("max_concurrency = %d, want %d", ds.MaxConcurrency, DefaultMaxConcurrency)
 	}
 	if cfg.Retry.MaxAttempts != DefaultMaxAttempts {
 		t.Errorf("max_attempts = %d, want %d", cfg.Retry.MaxAttempts, DefaultMaxAttempts)
@@ -131,26 +134,90 @@ model:
 	if cfg.Debug.Devops.Port != DefaultDevopsPort {
 		t.Errorf("devops port = %q, want %q", cfg.Debug.Devops.Port, DefaultDevopsPort)
 	}
-	// MetaCache 默认：dir="./meta"
-	if cfg.Datasource.MetaCache.Dir != "./meta" {
-		t.Errorf("meta_cache dir = %q, want %q", cfg.Datasource.MetaCache.Dir, "./meta")
+	// MetaCache 全局默认：dir=DefaultMetaCacheDir
+	if cfg.MetaCache.Dir != DefaultMetaCacheDir {
+		t.Errorf("meta_cache dir = %q, want %q", cfg.MetaCache.Dir, DefaultMetaCacheDir)
 	}
 	// MaxSampleValues 默认 20
-	if cfg.Datasource.MetaCache.MaxSampleValues != 20 {
-		t.Errorf("meta_cache max_sample_values = %d, want 20", cfg.Datasource.MetaCache.MaxSampleValues)
+	if cfg.MetaCache.MaxSampleValues != DefaultMaxSampleValues {
+		t.Errorf("meta_cache max_sample_values = %d, want %d", cfg.MetaCache.MaxSampleValues, DefaultMaxSampleValues)
 	}
 	// SampleCategories 默认 nil（未设置，使用时按 true 处理）
-	if cfg.Datasource.MetaCache.SampleCategories != nil {
-		t.Errorf("meta_cache sample_categories = %v, want nil", *cfg.Datasource.MetaCache.SampleCategories)
+	if cfg.MetaCache.SampleCategories != nil {
+		t.Errorf("meta_cache sample_categories = %v, want nil", *cfg.MetaCache.SampleCategories)
+	}
+}
+
+// TestLoadMultiDatasource 验证多数据源（mysql/postgres/clickhouse 各一）同时加载成功
+func TestLoadMultiDatasource(t *testing.T) {
+	path := writeTempConfig(t, minimalModel+`
+datasources:
+  - name: sales_pg
+    type: postgres
+    dsn: "postgres://user:pass@pg-host:5432/sales?sslmode=disable"
+    schemas: ["public"]
+    whitelist_mode: true
+    include_tables: ["public.orders", "public.customers"]
+  - name: metrics_ck
+    type: clickhouse
+    dsn: "clickhouse://user:pass@ck-host:9000/default"
+  - name: orders_mysql
+    type: mysql
+    dsn: "user:pass@tcp(mysql-host:3306)/orders?charset=utf8&parseTime=True&loc=Local"
+    max_rows: 500
+    query_timeout: 15s
+    max_concurrency: 2
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(cfg.Datasources) != 3 {
+		t.Fatalf("datasources len = %d, want 3", len(cfg.Datasources))
+	}
+
+	pg := cfg.Datasources[0]
+	if pg.Name != "sales_pg" || pg.Type != TypePostgres {
+		t.Errorf("source[0] = (%q, %q), want (sales_pg, postgres)", pg.Name, pg.Type)
+	}
+	if !pg.WhitelistMode || len(pg.IncludeTables) != 2 {
+		t.Errorf("source[0] whitelist = %v %v, want true [public.orders public.customers]", pg.WhitelistMode, pg.IncludeTables)
+	}
+	// 未显式配置的查询参数回退内置默认
+	if pg.MaxRows != DefaultMaxRows {
+		t.Errorf("source[0] max_rows = %d, want %d", pg.MaxRows, DefaultMaxRows)
+	}
+	if time.Duration(pg.QueryTimeout) != DefaultQueryTimeout {
+		t.Errorf("source[0] query_timeout = %v, want %v", time.Duration(pg.QueryTimeout), DefaultQueryTimeout)
+	}
+	if pg.MaxConcurrency != DefaultMaxConcurrency {
+		t.Errorf("source[0] max_concurrency = %d, want %d", pg.MaxConcurrency, DefaultMaxConcurrency)
+	}
+
+	ck := cfg.Datasources[1]
+	if ck.Name != "metrics_ck" || ck.Type != TypeClickHouse {
+		t.Errorf("source[1] = (%q, %q), want (metrics_ck, clickhouse)", ck.Name, ck.Type)
+	}
+
+	my := cfg.Datasources[2]
+	if my.Name != "orders_mysql" || my.Type != TypeMySQL {
+		t.Errorf("source[2] = (%q, %q), want (orders_mysql, mysql)", my.Name, my.Type)
+	}
+	// 显式配置优先于默认
+	if my.MaxRows != 500 {
+		t.Errorf("source[2] max_rows = %d, want 500", my.MaxRows)
+	}
+	if time.Duration(my.QueryTimeout) != 15*time.Second {
+		t.Errorf("source[2] query_timeout = %v, want 15s", time.Duration(my.QueryTimeout))
+	}
+	if my.MaxConcurrency != 2 {
+		t.Errorf("source[2] max_concurrency = %d, want 2", my.MaxConcurrency)
 	}
 }
 
 // TestLoadSandboxConfig 验证 sandbox 配置节可被显式覆盖
 func TestLoadSandboxConfig(t *testing.T) {
-	path := writeTempConfig(t, `
-model:
-  api_key: fake-key
-  base_url: https://api.example.com
+	path := writeTempConfig(t, minimalModel+minimalDatasource+`
 sandbox:
   enabled: true
   docker_image: nl2chart-python:3.12
@@ -177,10 +244,7 @@ sandbox:
 
 // TestLoadDevopsConfig 验证 debug.devops 配置节可被显式覆盖
 func TestLoadDevopsConfig(t *testing.T) {
-	path := writeTempConfig(t, `
-model:
-  api_key: fake-key
-  base_url: https://api.example.com
+	path := writeTempConfig(t, minimalModel+minimalDatasource+`
 debug:
   devops:
     enable: true
@@ -204,10 +268,7 @@ debug:
 
 // TestLoadLogConfig 验证 log 配置节可被显式覆盖
 func TestLoadLogConfig(t *testing.T) {
-	path := writeTempConfig(t, `
-model:
-  api_key: fake-key
-  base_url: https://api.example.com
+	path := writeTempConfig(t, minimalModel+minimalDatasource+`
 log:
   dir: /tmp/nl2chart-logs
   level: debug
@@ -224,70 +285,58 @@ log:
 	}
 }
 
-// TestLoadMetaCacheConfig 验证 datasource.meta_cache 配置节可被显式覆盖
+// TestLoadMetaCacheConfig 验证顶层 meta_cache 配置节可被显式覆盖
 func TestLoadMetaCacheConfig(t *testing.T) {
-	path := writeTempConfig(t, `
-model:
-  api_key: fake-key
-  base_url: https://api.example.com
-datasource:
-  meta_cache:
-    dir: /tmp/nl2chart-meta
+	path := writeTempConfig(t, minimalModel+minimalDatasource+`
+meta_cache:
+  dir: /tmp/nl2chart-meta
 `)
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.Datasource.MetaCache.Dir != "/tmp/nl2chart-meta" {
-		t.Errorf("meta_cache dir = %q, want %q", cfg.Datasource.MetaCache.Dir, "/tmp/nl2chart-meta")
+	if cfg.MetaCache.Dir != "/tmp/nl2chart-meta" {
+		t.Errorf("meta_cache dir = %q, want %q", cfg.MetaCache.Dir, "/tmp/nl2chart-meta")
 	}
 }
 
 // TestLoadMetaCacheSamplingConfig 验证 sample_categories 与 max_sample_values 可被显式配置
 func TestLoadMetaCacheSamplingConfig(t *testing.T) {
-	path := writeTempConfig(t, `
-model:
-  api_key: fake-key
-  base_url: https://api.example.com
-datasource:
-  meta_cache:
-    sample_categories: false
-    max_sample_values: 10
+	path := writeTempConfig(t, minimalModel+minimalDatasource+`
+meta_cache:
+  sample_categories: false
+  max_sample_values: 10
 `)
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.Datasource.MetaCache.SampleCategories == nil {
+	if cfg.MetaCache.SampleCategories == nil {
 		t.Fatal("meta_cache sample_categories = nil, want false")
 	}
-	if *cfg.Datasource.MetaCache.SampleCategories != false {
-		t.Errorf("meta_cache sample_categories = %v, want false", *cfg.Datasource.MetaCache.SampleCategories)
+	if *cfg.MetaCache.SampleCategories != false {
+		t.Errorf("meta_cache sample_categories = %v, want false", *cfg.MetaCache.SampleCategories)
 	}
-	if cfg.Datasource.MetaCache.MaxSampleValues != 10 {
-		t.Errorf("meta_cache max_sample_values = %d, want 10", cfg.Datasource.MetaCache.MaxSampleValues)
+	if cfg.MetaCache.MaxSampleValues != 10 {
+		t.Errorf("meta_cache max_sample_values = %d, want 10", cfg.MetaCache.MaxSampleValues)
 	}
 }
 
 // TestLoadMetaCacheSampleCategoriesTrue 验证 sample_categories: true 被解析为指向 true 的 *bool
 func TestLoadMetaCacheSampleCategoriesTrue(t *testing.T) {
-	path := writeTempConfig(t, `
-model:
-  api_key: fake-key
-  base_url: https://api.example.com
-datasource:
-  meta_cache:
-    sample_categories: true
+	path := writeTempConfig(t, minimalModel+minimalDatasource+`
+meta_cache:
+  sample_categories: true
 `)
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.Datasource.MetaCache.SampleCategories == nil {
+	if cfg.MetaCache.SampleCategories == nil {
 		t.Fatal("meta_cache sample_categories = nil, want true")
 	}
-	if *cfg.Datasource.MetaCache.SampleCategories != true {
-		t.Errorf("meta_cache sample_categories = %v, want true", *cfg.Datasource.MetaCache.SampleCategories)
+	if *cfg.MetaCache.SampleCategories != true {
+		t.Errorf("meta_cache sample_categories = %v, want true", *cfg.MetaCache.SampleCategories)
 	}
 }
 
@@ -298,7 +347,7 @@ func TestLoadExpandsEnv(t *testing.T) {
 model:
   api_key: ${NL2CHART_TEST_API_KEY}
   base_url: https://api.example.com
-`)
+`+minimalDatasource)
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -314,7 +363,7 @@ func TestLoadExpandsMissingEnv(t *testing.T) {
 model:
   api_key: ${NL2CHART_NOT_SET_VAR}
   base_url: https://api.example.com
-`)
+`+minimalDatasource)
 	_, err := Load(path)
 	if err == nil {
 		t.Fatal("Load should fail when api_key expands empty, got nil error")
@@ -333,18 +382,38 @@ func TestLoadValidateErrors(t *testing.T) {
 	}{
 		{
 			name:    "missing api key",
-			content: "model:\n  base_url: https://api.example.com\n",
+			content: "model:\n  base_url: https://api.example.com\n" + minimalDatasource,
 			wantSub: "api_key",
 		},
 		{
 			name:    "missing base url",
-			content: "model:\n  api_key: fake\n",
+			content: "model:\n  api_key: fake\n" + minimalDatasource,
 			wantSub: "base_url",
 		},
 		{
 			name:    "negative max attempts",
-			content: "model:\n  api_key: fake\n  base_url: https://api.example.com\nretry:\n  max_attempts: -1\n",
+			content: minimalModel + minimalDatasource + "retry:\n  max_attempts: -1\n",
 			wantSub: "max_attempts",
+		},
+		{
+			name:    "empty datasources",
+			content: minimalModel + "datasources: []\n",
+			wantSub: "datasources is empty",
+		},
+		{
+			name:    "legacy datasource block residue",
+			content: minimalModel + "datasource:\n  type: mysql\n  dsn: \"user:pass@tcp(127.0.0.1:3306)/demo\"\n",
+			wantSub: "已废弃",
+		},
+		{
+			name:    "whitelist mode without tables",
+			content: minimalModel + "datasources:\n  - name: demo\n    type: mysql\n    dsn: \"d\"\n    whitelist_mode: true\n",
+			wantSub: "include_tables",
+		},
+		{
+			name:    "invalid whitelist entry",
+			content: minimalModel + "datasources:\n  - name: demo\n    type: mysql\n    dsn: \"d\"\n    whitelist_mode: true\n    include_tables: [\"db.table.*\"]\n",
+			wantSub: "include_tables entry",
 		},
 	}
 	for _, c := range cases {
@@ -381,7 +450,10 @@ func TestValidate(t *testing.T) {
 		t.Error("Validate of empty config should fail, got nil error")
 	}
 
-	cfg := &Config{Model: ModelConfig{APIKey: "k", BaseURL: "http://x"}}
+	cfg := &Config{
+		Model:       ModelConfig{APIKey: "k", BaseURL: "http://x"},
+		Datasources: []SourceConfig{{Name: "demo", Type: TypeMySQL, DSN: "d"}},
+	}
 	if err := cfg.Validate(); err != nil {
 		t.Errorf("Validate of minimal valid config: %v", err)
 	}
@@ -389,5 +461,103 @@ func TestValidate(t *testing.T) {
 	cfg.Retry.MaxAttempts = -1
 	if err := cfg.Validate(); err == nil {
 		t.Error("Validate with negative max_attempts should fail, got nil error")
+	}
+}
+
+// TestValidateDatasourceErrors 直接验证数据源校验的失败分支
+func TestValidateDatasourceErrors(t *testing.T) {
+	cases := []struct {
+		name    string
+		sources []SourceConfig
+		wantSub string
+	}{
+		{
+			name:    "empty list",
+			sources: nil,
+			wantSub: "datasources is empty",
+		},
+		{
+			name:    "missing name",
+			sources: []SourceConfig{{Type: TypeMySQL, DSN: "d"}},
+			wantSub: "name is required",
+		},
+		{
+			name:    "name with dot",
+			sources: []SourceConfig{{Name: "a.b", Type: TypeMySQL, DSN: "d"}},
+			wantSub: "must not contain",
+		},
+		{
+			name:    "duplicated name",
+			sources: []SourceConfig{{Name: "x", Type: TypeMySQL, DSN: "d"}, {Name: "x", Type: TypePostgres, DSN: "d"}},
+			wantSub: "duplicated",
+		},
+		{
+			name:    "unknown type",
+			sources: []SourceConfig{{Name: "x", Type: "oracle", DSN: "d"}},
+			wantSub: "unsupported type",
+		},
+		{
+			name:    "empty dsn",
+			sources: []SourceConfig{{Name: "x", Type: TypeMySQL}},
+			wantSub: "dsn is required",
+		},
+		{
+			name:    "whitelist empty tables",
+			sources: []SourceConfig{{Name: "x", Type: TypeMySQL, DSN: "d", WhitelistMode: true}},
+			wantSub: "include_tables is empty",
+		},
+		{
+			name:    "invalid entry three parts",
+			sources: []SourceConfig{{Name: "x", Type: TypeMySQL, DSN: "d", WhitelistMode: true, IncludeTables: []string{"a.b.c"}}},
+			wantSub: "include_tables entry",
+		},
+		{
+			name:    "invalid entry leading dot",
+			sources: []SourceConfig{{Name: "x", Type: TypeMySQL, DSN: "d", WhitelistMode: true, IncludeTables: []string{".t"}}},
+			wantSub: "include_tables entry",
+		},
+		{
+			name:    "invalid entry empty string",
+			sources: []SourceConfig{{Name: "x", Type: TypeMySQL, DSN: "d", WhitelistMode: true, IncludeTables: []string{""}}},
+			wantSub: "include_tables entry is empty",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := &Config{Model: ModelConfig{APIKey: "k", BaseURL: "http://x"}, Datasources: c.sources}
+			err := cfg.Validate()
+			if err == nil {
+				t.Fatal("Validate should fail, got nil error")
+			}
+			if !strings.Contains(err.Error(), c.wantSub) {
+				t.Errorf("error %q should mention %q", err.Error(), c.wantSub)
+			}
+		})
+	}
+}
+
+// TestValidateWhitelistEntry 直接验证白名单条目格式校验的合法分支
+func TestValidateWhitelistEntry(t *testing.T) {
+	valid := []string{"public.orders", "public.*", "*", "users"}
+	for _, e := range valid {
+		if err := validateWhitelistEntry(e); err != nil {
+			t.Errorf("validateWhitelistEntry(%q) unexpected error: %v", e, err)
+		}
+	}
+}
+
+// TestValidateLegacyBlock 验证旧 datasource 块残留（即使 datasources 合法）也会报错
+func TestValidateLegacyBlock(t *testing.T) {
+	cfg := &Config{
+		Model:       ModelConfig{APIKey: "k", BaseURL: "http://x"},
+		Datasources: []SourceConfig{{Name: "demo", Type: TypeMySQL, DSN: "d"}},
+		Datasource:  &DatasourceConfig{Type: "mysql", DSN: "legacy"},
+	}
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatal("Validate with legacy datasource block should fail, got nil error")
+	}
+	if !strings.Contains(err.Error(), "datasource") {
+		t.Errorf("error %q should mention datasource", err.Error())
 	}
 }

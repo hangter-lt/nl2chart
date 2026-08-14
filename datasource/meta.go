@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // GetTables 获取数据源下所有表（含列元数据）的列表，结果按库名、表名排序。
@@ -50,13 +51,18 @@ func (m *MySQL) GetTables(ctx context.Context) ([]*TableMeta, error) {
 	}
 
 	// 按库名、表名排序，保证输出顺序稳定。
+	sortTables(tables)
+	return tables, nil
+}
+
+// sortTables 按 schema、表名排序表元数据，保证输出顺序稳定。
+func sortTables(tables []*TableMeta) {
 	sort.Slice(tables, func(i, j int) bool {
 		if tables[i].Schema != tables[j].Schema {
 			return tables[i].Schema < tables[j].Schema
 		}
 		return tables[i].Name < tables[j].Name
 	})
-	return tables, nil
 }
 
 // resolveSchemas 确定需要扫描元数据的库列表：配置了默认库时只扫描该库，
@@ -104,6 +110,7 @@ func (m *MySQL) loadTables(ctx context.Context, schemas []string) ([]*TableMeta,
 			return nil, fmt.Errorf("mysql: scan table meta: %w", err)
 		}
 		tables = append(tables, &TableMeta{
+			Source:   m.name,
 			Schema:   schema,
 			Name:     name,
 			Comment:  comment,
@@ -281,7 +288,13 @@ func isCategoryCandidate(c *ColumnMeta) bool {
 // 执行 SELECT DISTINCT 采样实际去重值，结果写入 SampleValues 字段。
 // 采样失败的单个列只记录警告不中断整体流程。
 func (m *MySQL) SampleCategoryValues(ctx context.Context, tables []*TableMeta, maxValues int) error {
-	if m == nil || m.queryDB == nil {
+	return sampleCategoryValues(ctx, m.queryDB, tables, maxValues, m.timeout, m.maxConcurrency, mysqlIdent)
+}
+
+// sampleCategoryValues 对候选列执行 SELECT DISTINCT 采样的共享骨架，
+// 各方言提供 quote 将 schema/table/column 渲染为对应标识符。
+func sampleCategoryValues(ctx context.Context, db *sql.DB, tables []*TableMeta, maxValues int, timeout time.Duration, maxConcurrency int, quote func(schema, table, column string) string) error {
+	if db == nil {
 		return nil
 	}
 	if maxValues <= 0 {
@@ -310,7 +323,7 @@ func (m *MySQL) SampleCategoryValues(ctx context.Context, tables []*TableMeta, m
 	}
 
 	// 并发控制：信号量限制同时执行的采样查询数。
-	concurrency := m.maxConcurrency
+	concurrency := maxConcurrency
 	if concurrency <= 0 {
 		concurrency = 5
 	}
@@ -329,12 +342,14 @@ func (m *MySQL) SampleCategoryValues(ctx context.Context, tables []*TableMeta, m
 				return
 			}
 
-			query := fmt.Sprintf("SELECT DISTINCT `%s` FROM `%s`.`%s` LIMIT %d",
-				cand.column.Name, cand.schema, cand.table, maxValues+1)
-			qctx, cancel := context.WithTimeout(ctx, m.timeout)
+			query := fmt.Sprintf("SELECT DISTINCT %s FROM %s LIMIT %d",
+				quote("", "", cand.column.Name),
+				quote(cand.schema, cand.table, ""),
+				maxValues+1)
+			qctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
 
-			rows, err := m.queryDB.QueryContext(qctx, query)
+			rows, err := db.QueryContext(qctx, query)
 			if err != nil {
 				slog.Warn("metacache: sample category values query failed",
 					slog.String("schema", cand.schema),

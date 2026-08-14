@@ -76,7 +76,7 @@ ECharts Option 生成（可直接交给前端渲染的 JSON）
 | `github.com/go-sql-driver/mysql` | v1.10.0 | MySQL 驱动 |
 | `gopkg.in/yaml.v3` | v3.0.1 | 配置解析 |
 
-环境要求：Go 1.21+（go.mod 声明 1.26.5）、MySQL 8.0+、任意 OpenAI 兼容 API Key（如 DeepSeek）。
+环境要求：Go 1.21+（go.mod 声明 1.26.5）、数据源 MySQL 8.0+ / PostgreSQL / ClickHouse（可选其一或多个）、任意 OpenAI 兼容 API Key（如 DeepSeek）。
 
 > **学习提示**：Eino 是字节跳动 CloudWeGo 开源的 LLM 应用编排框架。你只需要先掌握
 > 它 5 个核心概念即可读懂本项目——`Graph`（图）、`Node`（节点）、`Edge`（边）、
@@ -107,10 +107,14 @@ nl2chart_eino/
 │       ├── retry.go           #     通用重试工具 withRetry
 │       └── metadata.go        #     元数据 / 查询结果格式化工具（喂给 LLM 的文本）
 ├── model/chat.go              # ChatModel 工厂（统一基于 eino BaseChatModel）
-├── datasource/                # 数据源抽象层
-│   ├── types.go               #   接口定义：MetaProvider / Executor + 数据结构
+├── datasource/                # 数据源抽象层（多源注册表 + 各类型实现 + 白名单）
+│   ├── types.go               #   数据结构：Registry / SourceConfig / QueryResult 等
+│   ├── registry.go            #   多源注册表（按名路由到各数据源）
 │   ├── mysql.go               #   MySQL 实现（双连接池：查询 + 元数据）
-│   ├── meta.go                #   information_schema 元数据读取 + 类型归一化
+│   ├── postgres.go            #   PostgreSQL 实现
+│   ├── clickhouse.go          #   ClickHouse 实现
+│   ├── whitelist.go           #   白名单表校验（whitelist_mode）
+│   ├── meta.go                #   各类型元数据读取 + 类型归一化
 │   └── executor.go            #   SQL 校验（ValidateSQL）+ 查询执行
 ├── chart/option.go            # EChartsOption 类型 + 结构校验
 ├── config/config.go           # 配置加载（yaml + 默认值 + ${ENV} 展开 + 校验）
@@ -131,7 +135,7 @@ nl2chart_eino/
 │         └── nodes/option_gen.go                  │  ← 调 chart 校验
 ├─────────────────────────────────────────────────┤
 │ 组件层  model/     ChatModel 工厂                │
-│         datasource/  MySQL 数据源（元数据+执行）  │
+│         datasource/  多源注册表（mysql/pg/ck）       │
 │         chart/      EChartsOption 校验           │
 │         config/     配置加载                     │
 └─────────────────────────────────────────────────┘
@@ -159,7 +163,7 @@ nl2chart_eino/
 | `clarify` | LLM 节点 | 判定意图是否清晰，模糊时产出追问问题；顺便加载元数据 |
 | `router` | Lambda | **占位节点**，原样透传，为 M6 沙箱路由预留 |
 | `nl2sql` | LLM 节点 | 结合元数据生成只读 SQL |
-| `execute` | 数据源节点 | 二次校验 SQL 后只读执行，结果写入 `State.Result` |
+| `execute` | 数据源节点 | 按 `st.SQL.DataSource` 路由到对应数据源，二次校验 SQL 后只读执行，结果写入 `State.Result` |
 | `option_gen` | LLM 节点 | 基于查询结果生成 ECharts option 并校验 |
 | `to_clarification` | Lambda | 把澄清问题包装成 `PipelineOutput`（kind=clarification） |
 
@@ -187,7 +191,7 @@ type State struct {
     Clear       bool                    // clarify 的判定结果
     Questions   []string                // 澄清问题
     Metadata    []*datasource.TableMeta // 数据库元数据
-    SQL         string                  // nl2sql 生成的 SQL
+    SQL         ScriptQuery              // nl2sql 生成的查询（携带目标数据源）
     Reason      string                  // 生成 SQL 的理由
     SqlAttempts int                     // 实际尝试次数
     Result      *datasource.QueryResult // 查询结果
@@ -239,14 +243,13 @@ type PipelineOutput struct {
 ```go
 type Dependencies struct {
     ChatModel    model.BaseChatModel    // 可注入 fake（测试用）
-    MetaProvider datasource.MetaProvider
-    Executor     datasource.Executor
+    Registry     *datasource.Registry   // 多源注册表，优先使用；未注入时按配置或 MetaProvider/Executor 兼容构建
+    MetaProvider datasource.MetaProvider // 兼容注入：Registry 未注入时用于构造单源注册表
+    Executor     datasource.Executor     // 兼容注入：同上
 }
 ```
 
-`NewWithDeps(ctx, cfg, deps)` 允许外部注入组件；为 nil 的字段自动按配置构建
-（`buildDataAccess`：DSN 非空时创建 MySQL，否则用 `noopMetaProvider` 兜底）。
-这让测试可以不碰任何真实网络/数据库。
+`NewWithDeps(ctx, cfg, deps)` 允许外部注入组件；`Registry` 未注入时按配置的 `datasources` 列表构建多源注册表（`buildRegistry`），最后回退到注入的 `MetaProvider`/`Executor` 包装成单源注册表（兼容测试桩）。这让测试可以不碰任何真实网络/数据库。
 
 ### 5.2 把节点包成 Lambda
 
@@ -412,10 +415,12 @@ out, attempts, err := withRetry(ctx, n.cfg.Retry.MaxAttempts, backoff, func(ctx,
 
 ```go
 func (n *ExecuteNode) Invoke(ctx context.Context, st *State) (*State, error) {
+    // 0. 按声明的 data_source 路由到对应数据源（缺失 / 不在注册表则报错）
+    source := n.registry.Get(st.SQL.DataSource)
     // 1. 二次校验（防止模型生成的 SQL 漏网）
-    if err := datasource.ValidateSQL(st.SQL); err != nil { ... }
+    if err := datasource.ValidateSQL(st.SQL.SQL); err != nil { ... }
     // 2. 执行
-    result, err := n.exec.Query(ctx, st.SQL)
+    result, err := source.Exec.Query(ctx, st.SQL.SQL)
     // 3. 回填
     st.Result = result
     return st, nil
@@ -448,7 +453,7 @@ func (n *ExecuteNode) Invoke(ctx context.Context, st *State) (*State, error) {
 | 层 | 措施 | 实现位置 |
 |---|---|---|
 | 应用层 | 白名单（SELECT/WITH/SHOW 开头）+ 危险词黑名单 + 禁止多语句 | `ValidateSQL`（datasource/executor.go） |
-| 数据层 | 只读账号 DSN（`datasource.dsn`），元数据可独立 `meta_dsn` | `NewMySQL` |
+| 数据层 | 只读账号 DSN（`datasources[].dsn`），元数据可独立 `datasources[].meta_dsn`；白名单模式仅放行 `include_tables` 内表 | `NewMySQL`/`NewPostgres`/`NewClickhouse` + `ValidateSQLTables` |
 | 执行层 | 查询超时（默认 30s）、行数上限（默认 1000 截断）、并发上限 | `execQuery` + `applyPool` |
 | 配置层 | API Key 走 `${ENV}` 展开，不落盘明文 | `config.expandEnv` |
 
@@ -551,8 +556,10 @@ func Load(path string) (*Config, error) {
 |---|---|---|
 | `model.provider` | 供应商（openai-compatible 等） | `openai-compatible` |
 | `model.base_url` / `api_key` / `name` / `temperature` | 模型接入 | api_key 必填 |
-| `datasource.dsn` / `meta_dsn` | 只读 DSN / 元数据 DSN | 空 |
-| `datasource.max_rows` / `query_timeout` / `max_concurrency` | 执行保护 | 1000 / 30s / 4 |
+| `datasources[].dsn` / `meta_dsn` | 只读 DSN / 元数据 DSN | 空 |
+| `datasources[].max_rows` / `query_timeout` / `max_concurrency` | 执行保护 | 1000 / 30s / 4 |
+| `datasources[].whitelist_mode` / `include_tables` | 白名单模式 | false / 空 |
+| `meta_cache.dir` / `sample_categories` / `max_sample_values` | 元数据缓存（顶层全局） | ./meta / true / 20 |
 | `retry.max_attempts` / `initial_backoff` | LLM 重试 | 1 / 500ms |
 | `sandbox.*` | M6 预留 | — |
 | `debug.enable_callback` / `log_sql` | 可观测性 | false |
@@ -625,8 +632,11 @@ export DEEPSEEK_API_KEY=sk-xxxx
 # 2. 导入示例数据库
 mysql -u root -p < docs/sample/schema.sql
 
-# 3. 修改 config.yaml 的 datasource.dsn 指向你的库
-#    dsn: "root:123456@tcp(127.0.0.1:3306)/nl2chart_demo?parseTime=true&charset=utf8mb4"
+# 3. 修改 config.yaml 的 datasources 列表指向你的库（多源可同时载入）
+#    datasources:
+#      - name: demo
+#        type: mysql
+#        dsn: "root:123456@tcp(127.0.0.1:3306)/nl2chart_demo?parseTime=true&charset=utf8mb4"
 ```
 
 ### 11.2 运行两种场景
@@ -681,7 +691,7 @@ time=... level=INFO msg="pipeline: node end" node=option_gen duration_ms=621 out
 
 ### 12.2 动手练习（按难度递增）
 
-1. **改配置**：把 `datasource.max_rows` 调到 5，跑一条会返回多行的查询，观察
+1. **改配置**：把 `datasources[0].max_rows` 调到 5，跑一条会返回多行的查询，观察
    `truncated:true`；
 2. **改提示词**：修改 `optionGenSystemPrompt` 让它优先出折线图，重新跑冒烟测试
    看是否被 `Validate` 拦截；
@@ -697,8 +707,8 @@ time=... level=INFO msg="pipeline: node end" node=option_gen duration_ms=621 out
 
 ### 12.3 常见问题自查
 
-- **为什么图跑不通 / 报 `datasource is not configured`？**
-  检查 `config.yaml` 的 `datasource.dsn` 是否为空。
+- **为什么图跑不通 / 报 `datasource is not configured` / `datasource not found`？**
+  检查 `config.yaml` 的 `datasources` 列表是否为空，或查询是否未声明 `data_source` / `data_source` 是否在注册表内。
 - **为什么模型总返回格式错误？** 调低 `temperature`（建议 0.1），或调大
   `retry.max_attempts`。
 - **为什么执行结果只有 50 行？** option 节点只把前 50 行样本喂给 LLM
@@ -718,7 +728,7 @@ time=... level=INFO msg="pipeline: node end" node=option_gen duration_ms=621 out
 | `sandbox.SandboxExecutor` | 只有接口定义 | B1：Docker 沙箱执行 Python 脚本，结果归一化为 QueryResult，下游零改动 |
 | `router` 节点 | 占位透传 | 接入 LLM 路由分类：SQL 直查 vs 沙箱计算 |
 | `Query.History` | 只用于澄清 | B2：对话式多轮修改图表（"换成柱状图"） |
-| `datasource` 接口 | 只有 MySQL 实现 | B6：PostgreSQL（pgx）实现 |
+| `datasource` 实现 | 已支持 mysql / postgres / clickhouse（多源注册表按名路由） | 复用现有接口扩展更多数据库方言 |
 | `MetaProvider` | 读全表元数据 | B13：业务语义层 / 字段别名增强 |
 | 交付形态 | CLI demo | B4：HTTP API 服务（Gin），复用 `pipeline.New` |
 | `debug.log_sql` | 配置存在 | 在结果中回传 SQL（README 表格已预留） |

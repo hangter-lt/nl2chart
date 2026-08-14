@@ -32,10 +32,13 @@ func TestSummarizeNodeOutputClarify(t *testing.T) {
 
 // TestSummarizeNodeOutputNl2Sql 验证 nl2sql 节点的日志摘要
 func TestSummarizeNodeOutputNl2Sql(t *testing.T) {
-	st := &nodes.State{SQL: "SELECT 1", Reason: "ok", SqlAttempts: 2}
+	st := &nodes.State{SQL: nodes.ScriptQuery{DataSource: "demo", SQL: "SELECT 1"}, Reason: "ok", SqlAttempts: 2}
 	got := summarizeNodeOutput("nl2sql", st).(map[string]any)
-	if got["sql"] != "SELECT 1" || got["reason"] != "ok" || got["attempts"] != 2 {
+	if got["reason"] != "ok" || got["attempts"] != 2 {
 		t.Errorf("nl2sql summary = %v", got)
+	}
+	if sq, ok := got["sql"].(nodes.ScriptQuery); !ok || sq.SQL != "SELECT 1" || sq.DataSource != "demo" {
+		t.Errorf("nl2sql sql summary = %v", got["sql"])
 	}
 }
 
@@ -106,7 +109,7 @@ func TestNewCallbackLoggerObserved(t *testing.T) {
 
 	info := &callbacks.RunInfo{Name: "nl2sql"}
 	ctx := handler.OnStart(context.Background(), info, nil)
-	handler.OnEnd(ctx, info, &nodes.State{SQL: "SELECT 1", Reason: "r", SqlAttempts: 1})
+	handler.OnEnd(ctx, info, &nodes.State{SQL: nodes.ScriptQuery{DataSource: "demo", SQL: "SELECT 1"}, Reason: "r", SqlAttempts: 1})
 
 	log := buf.String()
 	for _, sub := range []string{"node start", "nl2sql", "node end", "duration_ms", "SELECT 1"} {

@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -121,11 +120,8 @@ func (e *llmTableEnricher) generateDescription(ctx context.Context, t *datasourc
 		schema.UserMessage("请为以下表生成描述：\n\n" + schemaText),
 	}
 
-	// 带超时调用 LLM
-	timeout := 30 * time.Second
-	if e.cfg.Datasource.QueryTimeout > 0 {
-		timeout = time.Duration(e.cfg.Datasource.QueryTimeout)
-	}
+	// 带超时调用 LLM（使用全局默认查询超时，旧单源配置已废弃）。
+	timeout := config.DefaultQueryTimeout
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 

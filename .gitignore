@@ -18,11 +18,13 @@ logs/
 meta/
 scripts/
 
+
 # IDE 配置
 .trae/
 .idea/
 .vscode/
 *.swp
+_tmp*/
 
 # 配置文件中的本地敏感信息
 config.yaml

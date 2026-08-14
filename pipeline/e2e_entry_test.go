@@ -261,7 +261,7 @@ func e2eBuildRunnable(t *testing.T, ctx context.Context, scripts map[string]stri
 		Model: config.ModelConfig{Provider: "openai-compatible", BaseURL: "http://127.0.0.1:0", APIKey: "e2e-fake", Name: "e2e", Temperature: 0.0},
 		Retry: config.RetryConfig{MaxAttempts: 0},
 		Sandbox: config.SandboxConfig{Enabled: true, DockerImage: "e2e-dummy", Timeout: 60000000000, PidsLimit: 64, KeepScripts: 20, MaxOutputBytes: 1048576, MemoryLimit: "512m", CPULimit: 1},
-		Datasource: config.DatasourceConfig{DSN: "e2e_user:Super_Secret_PWD_99!@tcp(127.0.0.1:3306)/nl2chart_demo"},
+		Datasources: []config.SourceConfig{{Name: "demo", Type: config.TypeMySQL, DSN: "e2e_user:Super_Secret_PWD_99!@tcp(127.0.0.1:3306)/nl2chart_demo"}},
 	}
 	// cfg.applyDefaults 是私有方法，e2eBuildRunnable 内所有字段已手动补齐
 	cfg.Model.APIKey = ""
@@ -304,7 +304,7 @@ func TestE2E_Entry_SQLBranch_ClearToOption(t *testing.T) {
 	scripts := make(map[string]string)
 	scripts["clarify"] = `{"clear":true,"questions":[],"candidate_tables":["sales"]}`
 	scripts["router"] = `{"mode":"sql","reason":"简单聚合"}`
-	scripts["nl2sql"] = `{"sql":"SELECT region,product,SUM(amount) FROM sales GROUP BY region,product","reason":"聚合"}`
+	scripts["nl2sql"] = `{"data_source":"injected","sql":"SELECT region,product,SUM(amount) FROM sales GROUP BY region,product","reason":"聚合"}`
 	scripts["option_gen"] = fakeOptionJSON
 
 	runnable, rec, ds, _ := e2eBuildRunnable(t, ctx, scripts, sqlRes, nil, nil)
@@ -350,7 +350,7 @@ func TestE2E_Entry_VagueThenClarifyToOption(t *testing.T) {
 	scripts := make(map[string]string)
 	scripts["clarify"] = "" // 动态：第 1 轮和第 2 轮不同，用闭包覆盖
 	scripts["router"] = `{"mode":"sql","reason":"SQL聚合"}`
-	scripts["nl2sql"] = `{"sql":"SELECT region,SUM(amount) FROM sales GROUP BY region","reason":"区域销售额"}`
+	scripts["nl2sql"] = `{"data_source":"injected","sql":"SELECT region,SUM(amount) FROM sales GROUP BY region","reason":"区域销售额"}`
 	scripts["option_gen"] = fakeOptionJSON
 
 	runnable, rec, ds, _ := e2eBuildRunnable(t, ctx, scripts, sqlRes, nil, nil)
@@ -403,7 +403,7 @@ func TestE2E_Entry_PythonBranch_FakeSandbox(t *testing.T) {
 	scripts := make(map[string]string)
 	scripts["clarify"] = `{"clear":true,"questions":[],"candidate_tables":["sales"]}`
 	scripts["router"] = `{"mode":"python","reason":"KMeans聚类属于复杂分析"}`
-	scripts["gen_queries"] = `{"queries":["SELECT region, product, amount FROM sales"],"reason":"按区域产品销售额预取聚类数据"}`
+	scripts["gen_queries"] = `{"queries":[{"data_source":"injected","sql":"SELECT region, product, amount FROM sales"}],"reason":"按区域产品销售额预取聚类数据"}`
 	scripts["gen_analysis"] = `{"script":"import json\nprint(json.dumps({\"columns\":[\"cluster\",\"count\"],\"rows\":[[0,100],[1,50]]}))\n","reason":"按 KMeans 聚类"}`
 	scripts["option_gen"] = fakeOptionJSON
 
@@ -472,7 +472,7 @@ func TestE2E_Entry_MultiTurnHistoryAppearsInAllPrompts(t *testing.T) {
 	scripts := make(map[string]string)
 	scripts["clarify"] = `{"clear":true,"questions":[],"candidate_tables":["sales"]}`
 	scripts["router"] = `{"mode":"sql","reason":"SQL"}`
-	scripts["nl2sql"] = `{"sql":"SELECT product,amount FROM sales","reason":"x"}`
+	scripts["nl2sql"] = `{"data_source":"injected","sql":"SELECT product,amount FROM sales","reason":"x"}`
 	scripts["option_gen"] = fakeOptionJSON
 
 	runnable, rec, _, _ := e2eBuildRunnable(t, ctx, scripts, sqlRes, nil, nil)
@@ -528,14 +528,14 @@ func TestE2E_Entry_SandboxOff_ReturnsClearError(t *testing.T) {
 		Model:      config.ModelConfig{Provider: "openai-compatible", BaseURL: "http://127.0.0.1:0", APIKey: "", Name: "e2e", Temperature: 0.0},
 		Retry:      config.RetryConfig{MaxAttempts: 0},
 		Sandbox:    config.SandboxConfig{Enabled: false, Timeout: 60000000000, PidsLimit: 64, KeepScripts: 20, MaxOutputBytes: 1048576, MemoryLimit: "512m", CPULimit: 1, DockerImage: "e2e-dummy"},
-		Datasource: config.DatasourceConfig{DSN: "e2e_user:pwd@tcp(127.0.0.1:3306)/nl2chart_demo"},
+		Datasources: []config.SourceConfig{{Name: "demo", Type: config.TypeMySQL, DSN: "e2e_user:pwd@tcp(127.0.0.1:3306)/nl2chart_demo"}},
 	}
 	// cfg.applyDefaults 是私有方法
 
 	scripts := make(map[string]string)
 	scripts["clarify"] = `{"clear":true,"questions":[],"candidate_tables":["sales"]}`
 	scripts["router"] = `{"mode":"python","reason":"路由到python"}`
-	scripts["gen_queries"] = `{"queries":["SELECT region, amount FROM sales"],"reason":"预取区域销售额"}`
+	scripts["gen_queries"] = `{"queries":[{"data_source":"injected","sql":"SELECT region, amount FROM sales"}],"reason":"预取区域销售额"}`
 	scripts["gen_analysis"] = `{"script":"import os\nimport json\npwd = os.environ.get('DB_PASSWORD')\nprint(json.dumps({'columns':['region','amount'],'rows':[['华东',128000]]}))\n","reason":"直连只读库取数"}`
 	recorder := newE2ERecording(scripts)
 
@@ -577,7 +577,7 @@ func TestE2E_Entry_ScannedPasswordNeverLeaks(t *testing.T) {
 	scripts := make(map[string]string)
 	scripts["clarify"] = `{"clear":true,"questions":[],"candidate_tables":["sales"]}`
 	scripts["router"] = `{"mode":"python","reason":"复杂"}`
-	scripts["gen_queries"] = `{"queries":["SELECT region, amount FROM sales"],"reason":"预取区域销售额"}`
+	scripts["gen_queries"] = `{"queries":[{"data_source":"injected","sql":"SELECT region, amount FROM sales"}],"reason":"预取区域销售额"}`
 	scripts["gen_analysis"] = `{"script":"import os\nimport json\npwd = os.environ.get('DB_PASSWORD')\nprint(json.dumps({'columns':['region','amount'],'rows':[['华东',128000]]}))\n","reason":"直连只读库"}`
 	scripts["option_gen"] = fakeOptionJSON
 
@@ -617,7 +617,7 @@ func TestE2E_Entry_PythonSandboxErrorWrapped(t *testing.T) {
 	scripts := make(map[string]string)
 	scripts["clarify"] = `{"clear":true,"questions":[],"candidate_tables":["sales"]}`
 	scripts["router"] = `{"mode":"python","reason":"聚类"}`
-	scripts["gen_queries"] = `{"queries":["SELECT region, amount FROM sales"],"reason":"预取区域销售额"}`
+	scripts["gen_queries"] = `{"queries":[{"data_source":"injected","sql":"SELECT region, amount FROM sales"}],"reason":"预取区域销售额"}`
 	scripts["gen_analysis"] = `{"script":"print('hi')\n","reason":"x"}`
 	scripts["option_gen"] = fakeOptionJSON
 

@@ -1,5 +1,5 @@
 // Package datasource 实现元数据按需加载缓存。
-// fileMetaCache 在启动时将全量元数据落盘到 <dir>/<schema>.json，附带表/列集合 hash
+// fileMetaCache 在启动时将全量元数据落盘到 <dir>/<源名>-<schema>.json，附带表/列集合 hash
 // 用于文件一致性校验；运行时提供 manifest 头信息、按表名加载明细与全量兜底能力。
 package datasource
 
@@ -19,10 +19,15 @@ import (
 
 // metaCacheFile 是缓存文件的 JSON 序列化结构，包含库名、表集合摘要 hash 与全量表元数据。
 type metaCacheFile struct {
+	// Source 缓存所属的数据源名。
+	Source string `json:"source"`
 	// Schema 缓存所属的库名。
 	Schema string `json:"schema"`
 	// Hash 表集合摘要的 sha256 值，用于校验缓存文件一致性。
 	Hash string `json:"hash"`
+	// Whitelist 构建该缓存时的白名单签名（Whitelist.Signature）。
+	// 缓存命中时与当前白名单比对，不一致则判定失效重建，保证白名单变更后元数据收敛同步生效。
+	Whitelist string `json:"whitelist,omitempty"`
 	// Tables 全量表元数据（含列结构）。
 	Tables []*TableMeta `json:"tables"`
 }
@@ -34,8 +39,12 @@ type fileMetaCache struct {
 	meta MetaProvider
 	// dir 缓存文件目录。
 	dir string
-	// schema 缓存所属库名，决定缓存文件名 <dir>/<schema>.json。
+	// source 缓存所属的数据源名，决定缓存文件名 <dir>/<源名>-<schema>.json。
+	source string
+	// schema 缓存所属库名，为空时文件名中的 schema 部分使用 "default"。
 	schema string
+	// whitelist 可选白名单：加载元数据后先收敛到白名单内表再落盘。
+	whitelist *Whitelist
 	// mu 保护 tables 字段的并发读写。
 	mu sync.RWMutex
 	// tables 内存中缓存的全量表元数据，供 GetManifest/GetTablesByNames/GetAllTables 快速访问。
@@ -70,18 +79,29 @@ func WithTableEnricher(enricher TableEnricher) MetaCacheOption {
 	}
 }
 
+// WithWhitelist 注入白名单匹配器：加载元数据时先收敛到白名单内表，
+// 白名单外的表不落盘、不出现在 prompt 中，也无法被查询命中（双保险第一道防线）。
+func WithWhitelist(w *Whitelist) MetaCacheOption {
+	return func(c *fileMetaCache) {
+		c.whitelist = w
+	}
+}
+
 // NewMetaCache 创建文件缓存型 MetaCache 实例，并在构造时完成初始化：
 // 缓存文件存在且 hash 一致时直接复用，否则从 MetaProvider 拉取并落盘。
-func NewMetaCache(meta MetaProvider, dir string, schema string, opts ...MetaCacheOption) (MetaCache, error) {
+// source 为数据源名称（缓存文件名 <dir>/<源名>-<schema>.json 的组成部分），
+// schema 为库名，可为空（文件名中的 schema 部分使用 "default"）。
+func NewMetaCache(meta MetaProvider, dir string, source string, schema string, opts ...MetaCacheOption) (MetaCache, error) {
 	if meta == nil {
 		return nil, fmt.Errorf("metacache: meta provider is nil")
 	}
-	if schema == "" {
-		return nil, fmt.Errorf("metacache: schema is empty")
+	if source == "" {
+		return nil, fmt.Errorf("metacache: source name is empty")
 	}
 	c := &fileMetaCache{
 		meta:   meta,
 		dir:    dir,
+		source: source,
 		schema: schema,
 	}
 	for _, opt := range opts {
@@ -118,8 +138,10 @@ func (c *fileMetaCache) init(ctx context.Context) error {
 		return c.loadAndPersist(ctx)
 	}
 	computed := computeHash(cf.Tables)
-	if computed == cf.Hash {
-		// 缓存命中：文件 hash 与表集合摘要一致，复用文件内容。
+	wlSig := c.whitelist.Signature()
+	if computed == cf.Hash && cf.Whitelist == wlSig {
+		// 缓存命中：文件 hash 与表集合摘要一致，且白名单签名与当前一致，复用文件内容。
+		// 白名单签名不匹配时视为失效（见下方分支），保证白名单变更后元数据收敛同步生效。
 		slog.Info("metacache: cache hit, loading from file",
 			slog.String("schema", c.schema), slog.Int("tables", len(cf.Tables)))
 		tables := cf.Tables
@@ -133,9 +155,11 @@ func (c *fileMetaCache) init(ctx context.Context) error {
 			} else {
 				// 补充成功：写回缓存文件（hash 不变，因为 description 不参与 hash 计算）。
 				updated := &metaCacheFile{
-					Schema: cf.Schema,
-					Hash:   cf.Hash,
-					Tables: tables,
+					Source:    c.source,
+					Schema:    cf.Schema,
+					Hash:      cf.Hash,
+					Whitelist: cf.Whitelist,
+					Tables:    tables,
 				}
 				if werr := c.writeCacheFile(updated); werr != nil {
 					slog.Warn("metacache: failed to write enriched cache file",
@@ -154,12 +178,20 @@ func (c *fileMetaCache) init(ctx context.Context) error {
 	return c.loadAndPersist(ctx)
 }
 
-// loadAndPersist 从 MetaProvider 拉取全量元数据，计算 hash，原子写入缓存文件，
-// 并更新内存中的 tables 字段。
+// loadAndPersist 从 MetaProvider 拉取全量元数据，先按白名单收敛（如开启），
+// 再计算 hash，原子写入缓存文件，并更新内存中的 tables 字段。
 func (c *fileMetaCache) loadAndPersist(ctx context.Context) error {
 	tables, err := c.meta.GetTables(ctx)
 	if err != nil {
 		return fmt.Errorf("metacache: get tables from provider: %w", err)
+	}
+	if c.whitelist != nil && !c.whitelist.Empty() {
+		before := len(tables)
+		tables = filterTablesByWhitelist(tables, c.whitelist)
+		slog.Info("metacache: whitelist filter applied",
+			slog.String("source", c.source),
+			slog.Int("before", before),
+			slog.Int("after", len(tables)))
 	}
 	hash := computeHash(tables)
 
@@ -184,9 +216,11 @@ func (c *fileMetaCache) loadAndPersist(ctx context.Context) error {
 	}
 
 	cf := &metaCacheFile{
-		Schema: c.schema,
-		Hash:   hash,
-		Tables: tables,
+		Source:    c.source,
+		Schema:    c.schema,
+		Hash:      hash,
+		Whitelist: c.whitelist.Signature(),
+		Tables:    tables,
 	}
 	if err := c.writeCacheFile(cf); err != nil {
 		return err
@@ -217,9 +251,13 @@ func (c *fileMetaCache) writeCacheFile(cf *metaCacheFile) error {
 	return nil
 }
 
-// cachePath 返回缓存文件的完整路径 <dir>/<schema>.json。
+// cachePath 返回缓存文件的完整路径 <dir>/<源名>-<schema>.json（schema 为空时用 "default"）。
 func (c *fileMetaCache) cachePath() string {
-	return filepath.Join(c.dir, c.schema+".json")
+	schemaName := c.schema
+	if schemaName == "" {
+		schemaName = "default"
+	}
+	return filepath.Join(c.dir, c.source+"-"+schemaName+".json")
 }
 
 // GetManifest 返回所有表的 manifest 头信息（不含完整列结构）。
@@ -229,6 +267,7 @@ func (c *fileMetaCache) GetManifest(_ context.Context) ([]*TableManifest, error)
 	manifests := make([]*TableManifest, 0, len(c.tables))
 	for _, t := range c.tables {
 		manifests = append(manifests, &TableManifest{
+			Source:         t.Source,
 			Schema:         t.Schema,
 			Name:           t.Name,
 			Comment:        t.Comment,
@@ -241,6 +280,7 @@ func (c *fileMetaCache) GetManifest(_ context.Context) ([]*TableManifest, error)
 }
 
 // GetTablesByNames 按表名加载完整列结构；表名匹配大小写不敏感，
+// 支持裸表名（t.Name）与 schema 限定名（schema.table）两种写法，
 // 不存在的表名被跳过，不报错。
 func (c *fileMetaCache) GetTablesByNames(_ context.Context, names []string) ([]*TableMeta, error) {
 	want := make(map[string]bool, len(names))
@@ -251,7 +291,7 @@ func (c *fileMetaCache) GetTablesByNames(_ context.Context, names []string) ([]*
 	defer c.mu.RUnlock()
 	var result []*TableMeta
 	for _, t := range c.tables {
-		if want[strings.ToLower(t.Name)] {
+		if want[strings.ToLower(t.Name)] || want[strings.ToLower(t.Schema+"."+t.Name)] {
 			result = append(result, t)
 		}
 	}
@@ -269,8 +309,23 @@ func (c *fileMetaCache) GetAllTables(_ context.Context) ([]*TableMeta, error) {
 
 // Refresh 无条件从 MetaProvider 重新拉取全量元数据并覆盖缓存文件，同时更新内存表。
 func (c *fileMetaCache) Refresh(ctx context.Context) error {
-	slog.Info("metacache: refreshing from database", slog.String("schema", c.schema))
+	slog.Info("metacache: refreshing from database",
+		slog.String("source", c.source), slog.String("schema", c.schema))
 	return c.loadAndPersist(ctx)
+}
+
+// filterTablesByWhitelist 过滤出白名单内的表；白名单为空或 nil 时原样返回。
+func filterTablesByWhitelist(tables []*TableMeta, w *Whitelist) []*TableMeta {
+	if w == nil || w.Empty() {
+		return tables
+	}
+	out := make([]*TableMeta, 0, len(tables))
+	for _, t := range tables {
+		if w.Allow(t.Schema, t.Name) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // hasMissingDescriptions 检查表列表中是否存在描述为空的表。

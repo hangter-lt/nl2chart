@@ -16,12 +16,12 @@ func TestNewExecuteNil(t *testing.T) {
 // TestExecuteNodeSuccess 验证正常路径：查询结果写入 State.Result
 func TestExecuteNodeSuccess(t *testing.T) {
 	exec := &fakeExecutor{result: sampleResult()}
-	n, err := NewExecute(exec)
+	n, err := NewExecute(testRegistry("demo", exec))
 	if err != nil {
 		t.Fatalf("NewExecute: %v", err)
 	}
 
-	st, err := n.Invoke(context.Background(), &State{NL: "查一下", SQL: "SELECT region, amount FROM sales"})
+	st, err := n.Invoke(context.Background(), &State{NL: "查一下", SQL: sq("demo", "SELECT region, amount FROM sales")})
 	if err != nil {
 		t.Fatalf("Invoke: %v", err)
 	}
@@ -39,12 +39,12 @@ func TestExecuteNodeSuccess(t *testing.T) {
 // TestExecuteNodeRejectsNonSelect 验证非只读 SQL 被拒绝且不会下发执行
 func TestExecuteNodeRejectsNonSelect(t *testing.T) {
 	exec := &fakeExecutor{result: sampleResult()}
-	n, err := NewExecute(exec)
+	n, err := NewExecute(testRegistry("demo", exec))
 	if err != nil {
 		t.Fatalf("NewExecute: %v", err)
 	}
 
-	_, err = n.Invoke(context.Background(), &State{NL: "查一下", SQL: "UPDATE sales SET amount = 0"})
+	_, err = n.Invoke(context.Background(), &State{NL: "查一下", SQL: sq("demo", "UPDATE sales SET amount = 0")})
 	if err == nil {
 		t.Fatal("Invoke should reject non-SELECT SQL, got nil error")
 	}
@@ -55,12 +55,12 @@ func TestExecuteNodeRejectsNonSelect(t *testing.T) {
 
 // TestExecuteNodeExecutorError 验证执行器错误被包装透传
 func TestExecuteNodeExecutorError(t *testing.T) {
-	n, err := NewExecute(&fakeExecutor{err: context.DeadlineExceeded})
+	n, err := NewExecute(testRegistry("demo", &fakeExecutor{err: context.DeadlineExceeded}))
 	if err != nil {
 		t.Fatalf("NewExecute: %v", err)
 	}
 
-	_, err = n.Invoke(context.Background(), &State{NL: "查一下", SQL: "SELECT 1"})
+	_, err = n.Invoke(context.Background(), &State{NL: "查一下", SQL: sq("demo", "SELECT 1")})
 	if err == nil {
 		t.Fatal("Invoke should fail on executor error, got nil error")
 	}
@@ -72,7 +72,7 @@ func TestExecuteNodeExecutorError(t *testing.T) {
 // TestExecuteNodeInvalidInput 验证空 SQL 与 nil 状态被拒绝
 func TestExecuteNodeInvalidInput(t *testing.T) {
 	exec := &fakeExecutor{result: sampleResult()}
-	n, err := NewExecute(exec)
+	n, err := NewExecute(testRegistry("demo", exec))
 	if err != nil {
 		t.Fatalf("NewExecute: %v", err)
 	}

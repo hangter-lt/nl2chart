@@ -13,6 +13,15 @@ import (
 	modelpkg "nl2chart/model"
 )
 
+// ScriptQuery 携带目标数据源与 SQL 语句：查询必须显式声明 data_source，
+// 执行节点按该字段路由到对应数据源执行。
+type ScriptQuery struct {
+	// DataSource 目标数据源名称（对应已注册数据源，禁止为空）。
+	DataSource string `json:"data_source"`
+	// SQL 该数据源本地方言的只读 SELECT 语句。
+	SQL string `json:"sql"`
+}
+
 // State 是整张流水线各节点间流转的共享状态：从用户请求出发，依次携带
 // 候选表名、生成的 SQL、查询结果等中间产物。
 type State struct {
@@ -21,7 +30,7 @@ type State struct {
 	Clear           bool                    `json:"clear"`                      // Clear 意图是否足够清晰，由 clarify 节点判定。
 	Questions       []string                `json:"questions,omitempty"`        // Questions 意图不清晰时向用户提出的澄清问题。
 	CandidateTables []string                `json:"candidate_tables,omitempty"` // CandidateTables 候选表名列表（clarify 输出，nl2sql 按需加载明细）。
-	SQL             string                  `json:"sql,omitempty"`              // SQL nl2sql 节点生成的 SQL 语句。
+	SQL             ScriptQuery             `json:"sql,omitempty"`              // SQL nl2sql 节点生成的查询（携带目标数据源）。
 	Reason          string                  `json:"reason,omitempty"`           // Reason 生成 SQL 时的理由说明。
 	SqlAttempts     int                     `json:"sql_attempts,omitempty"`     // SqlAttempts 生成 SQL 实际尝试次数（含首次）。
 	Mode            string                  `json:"mode,omitempty"`             // Mode 请求复杂度路由结果：sql（简单，走 nl2sql 链路）或 python（复杂，走沙箱脚本）。
@@ -29,7 +38,7 @@ type State struct {
 	ScriptReason    string                  `json:"script_reason,omitempty"`    // ScriptReason 生成脚本或查询时的理由说明。
 	ScriptAttempts  int                     `json:"script_attempts,omitempty"`  // ScriptAttempts 生成脚本或查询实际尝试次数（含首次）。
 	ScriptFile      string                  `json:"script_file,omitempty"`      // ScriptFile 宿主留痕脚本文件名（沙箱执行后留存，审计用）。
-	ScriptQueries   []string                `json:"script_queries,omitempty"`   // ScriptQueries gen_queries 节点生成的只读 SELECT SQL 列表，供 fetch_data 节点取数。
+	ScriptQueries   []ScriptQuery           `json:"script_queries,omitempty"`   // ScriptQueries gen_queries 节点生成的只读 SELECT SQL 列表（各条携带目标数据源），供 fetch_data 节点取数。
 	ScriptInputData []byte                  `json:"-"`                          // ScriptInputData fetch_data 节点聚合的输入数据，不序列化持久化。
 	Result          *datasource.QueryResult `json:"result,omitempty"`           // Result SQL 执行得到的查询结果。
 }

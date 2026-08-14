@@ -27,13 +27,22 @@ func genQueriesTestConfig(maxAttempts int) *config.Config {
 }
 
 // genQueriesOutput 构造 gen_queries 期望的 LLM 输出 JSON。
-func genQueriesOutput(queries []string, reason string) string {
+func genQueriesOutput(queries []ScriptQuery, reason string) string {
 	out := struct {
-		Queries []string `json:"queries"`
-		Reason  string   `json:"reason"`
+		Queries []ScriptQuery `json:"queries"`
+		Reason  string        `json:"reason"`
 	}{Queries: queries, Reason: reason}
 	b, _ := json.Marshal(out)
 	return string(b)
+}
+
+// genQueriesSQL 便捷构造脚本查询列表，统一使用 demo 数据源。
+func genQueriesSQL(sqls ...string) []ScriptQuery {
+	qs := make([]ScriptQuery, 0, len(sqls))
+	for _, s := range sqls {
+		qs = append(qs, sq("demo", s))
+	}
+	return qs
 }
 
 // TestGenQueriesNodeSuccess 验证正常路径：有效 SELECT 查询被写入 State。
@@ -46,7 +55,7 @@ func TestGenQueriesNodeSuccess(t *testing.T) {
 				seenMessages = msgs[0].Content
 			}
 			return genQueriesOutput(
-				[]string{"SELECT region, amount FROM sales"},
+				genQueriesSQL("SELECT region, amount FROM sales"),
 				"按区域取数",
 			)
 		},
@@ -59,7 +68,7 @@ func TestGenQueriesNodeSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Invoke: %v", err)
 	}
-	if len(st.ScriptQueries) != 1 || !strings.Contains(st.ScriptQueries[0], "SELECT") {
+	if len(st.ScriptQueries) != 1 || st.ScriptQueries[0].SQL != "SELECT region, amount FROM sales" {
 		t.Errorf("ScriptQueries = %v, want one SELECT query", st.ScriptQueries)
 	}
 	if st.ScriptReason != "按区域取数" {
@@ -86,7 +95,7 @@ func TestGenQueriesNodeCandidateTablesMode(t *testing.T) {
 			if len(msgs) > 0 {
 				seenSchema = msgs[0].Content
 			}
-			return genQueriesOutput([]string{"SELECT amount FROM sales"}, "ok")
+			return genQueriesOutput(genQueriesSQL("SELECT amount FROM sales"), "ok")
 		},
 	})
 	if err != nil {
@@ -109,7 +118,7 @@ func TestGenQueriesNodeCandidateTablesMode(t *testing.T) {
 	if strings.Contains(seenSchema, "TABLE db.orders") {
 		t.Errorf("schema should not contain orders table (not a candidate), got:\n%s", seenSchema)
 	}
-	if len(st.ScriptQueries) != 1 || st.ScriptQueries[0] != "SELECT amount FROM sales" {
+	if len(st.ScriptQueries) != 1 || st.ScriptQueries[0].SQL != "SELECT amount FROM sales" {
 		t.Errorf("ScriptQueries = %v", st.ScriptQueries)
 	}
 }
@@ -119,7 +128,7 @@ func TestGenQueriesNodeEmptyFallback(t *testing.T) {
 	mc := &fakeMetaCache{tables: sampleTables()}
 	n, err := NewGenQueries(context.Background(), genQueriesTestConfig(0), mc, &fakeChatModel{
 		script: func(_ []*schema.Message) string {
-			return genQueriesOutput([]string{"SELECT 1"}, "ok")
+			return genQueriesOutput(genQueriesSQL("SELECT 1"), "ok")
 		},
 	})
 	if err != nil {
@@ -136,7 +145,7 @@ func TestGenQueriesNodeEmptyFallback(t *testing.T) {
 	if mc.tablesByNamesCalls != 0 {
 		t.Errorf("GetTablesByNames calls = %d, want 0", mc.tablesByNamesCalls)
 	}
-	if len(st.ScriptQueries) != 1 || st.ScriptQueries[0] != "SELECT 1" {
+	if len(st.ScriptQueries) != 1 || st.ScriptQueries[0].SQL != "SELECT 1" {
 		t.Errorf("ScriptQueries = %v", st.ScriptQueries)
 	}
 }
@@ -147,13 +156,13 @@ func TestGenQueriesNodeInvalidQueriesFails(t *testing.T) {
 	mc := &fakeMetaCache{tables: sampleTables()}
 	cases := []struct {
 		name    string
-		queries []string
+		queries []ScriptQuery
 	}{
 		{"missing queries", nil},
-		{"empty queries", []string{}},
-		{"non-select", []string{"DELETE FROM sales"}},
-		{"mixed non-select", []string{"SELECT 1", "UPDATE sales SET x=1"}},
-		{"whitespace only", []string{"  "}},
+		{"empty queries", genQueriesSQL()},
+		{"non-select", genQueriesSQL("DELETE FROM sales")},
+		{"mixed non-select", genQueriesSQL("SELECT 1", "UPDATE sales SET x=1")},
+		{"whitespace only", genQueriesSQL("  ")},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -182,9 +191,9 @@ func TestGenQueriesNodeEmptyReasonRetries(t *testing.T) {
 			calls++
 			switch calls {
 			case 1:
-				return genQueriesOutput([]string{"SELECT 1"}, "")
+				return genQueriesOutput(genQueriesSQL("SELECT 1"), "")
 			case 2:
-				return genQueriesOutput([]string{"SELECT 1"}, "ok")
+				return genQueriesOutput(genQueriesSQL("SELECT 1"), "ok")
 			}
 			return ""
 		},
@@ -215,7 +224,7 @@ func TestGenQueriesNodeHistoryPassed(t *testing.T) {
 				sb.WriteString(m.Content)
 			}
 			seenFlat = sb.String()
-			return genQueriesOutput([]string{"SELECT 1"}, "ok")
+			return genQueriesOutput(genQueriesSQL("SELECT 1"), "ok")
 		},
 	})
 	if err != nil {
@@ -240,7 +249,7 @@ func TestGenQueriesNodeMarkdownOutputExtracted(t *testing.T) {
 	n, err := NewGenQueries(context.Background(), genQueriesTestConfig(0), mc, &fakeChatModel{
 		script: func(_ []*schema.Message) string {
 			return "```json\n" +
-				genQueriesOutput([]string{"SELECT 1"}, "md fenced output") +
+				genQueriesOutput(genQueriesSQL("SELECT 1"), "md fenced output") +
 				"\n```"
 		},
 	})
@@ -271,7 +280,7 @@ func TestGenQueriesNodeInvalidInput(t *testing.T) {
 	mc := &fakeMetaCache{tables: sampleTables()}
 	n, err := NewGenQueries(context.Background(), genQueriesTestConfig(0), mc, &fakeChatModel{
 		script: func(_ []*schema.Message) string {
-			return genQueriesOutput([]string{"SELECT 1"}, "x")
+			return genQueriesOutput(genQueriesSQL("SELECT 1"), "x")
 		},
 	})
 	if err != nil {

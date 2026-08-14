@@ -9,15 +9,25 @@ import (
 	"nl2chart/datasource"
 )
 
+// qualifiedTableName 渲染表的限定名 <源名>.<库名>.<表名>（如 sales_pg.public.orders）；
+// 源名为空时退化为 <库名>.<表名>，兼容单源场景与旧测试数据。
+func qualifiedTableName(source, schema, name string) string {
+	if source != "" {
+		return source + "." + schema + "." + name
+	}
+	return schema + "." + name
+}
+
 // formatMetadata 把数据库表元数据格式化为易读的文本摘要（表结构、列名、
-// 类型与注释），供 LLM 理解可用的表与列结构。
+// 类型与注释），供 LLM 理解可用的表与列结构。表以限定名 <源名>.<库名>.<表名> 呈现，
+// 与提示词中"表全名 = 数据源名.库名.表名、data_source 取全名第一段"的契约一致。
 func formatMetadata(tables []*datasource.TableMeta) string {
 	if len(tables) == 0 {
 		return "(no table metadata)"
 	}
 	var b strings.Builder
 	for _, t := range tables {
-		fmt.Fprintf(&b, "TABLE %s.%s", t.Schema, t.Name)
+		fmt.Fprintf(&b, "TABLE %s", qualifiedTableName(t.Source, t.Schema, t.Name))
 		if t.Comment != "" {
 			fmt.Fprintf(&b, " -- %s", t.Comment)
 		}
@@ -101,15 +111,15 @@ func formatQueryResult(r *datasource.QueryResult) string {
 }
 
 // formatManifest 把表 manifest 头信息格式化为易读的文本摘要，供 clarify 阶段
-// 判断意图清晰度与候选表选择使用。输出格式：
-// TABLE schema.table -- comment (N columns, keywords: kw1,kw2)
+// 判断意图清晰度与候选表选择使用。表以限定名 <源名>.<库名>.<表名> 呈现。输出格式：
+// TABLE source.schema.table -- comment (N columns, keywords: kw1,kw2)
 func formatManifest(manifests []*datasource.TableManifest) string {
 	if len(manifests) == 0 {
 		return "(no table manifest)"
 	}
 	var b strings.Builder
 	for _, m := range manifests {
-		fmt.Fprintf(&b, "TABLE %s.%s", m.Schema, m.Name)
+		fmt.Fprintf(&b, "TABLE %s", qualifiedTableName(m.Source, m.Schema, m.Name))
 		if m.Comment != "" {
 			fmt.Fprintf(&b, " -- %s", m.Comment)
 		}

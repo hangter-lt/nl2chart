@@ -122,7 +122,6 @@ func TestBuildRunArgs(t *testing.T) {
 		scriptDir:      t.TempDir(),
 		keepScripts:    20,
 		maxOutputBytes: 1048576,
-		dsn:            "user:pass@tcp(10.0.0.5:3306)/appdb?charset=utf8mb4",
 	}
 	runFolder := t.TempDir()
 	absRunFolder := filepath.ToSlash(mustAbs(t, runFolder))
@@ -191,13 +190,13 @@ func mustAbs(t *testing.T, p string) string {
 	return abs
 }
 
-// TestBuildRunArgsNoDBCreds 验证无论 dsn 是否配置，buildRunArgs 输出
-// 均不再包含 DB_PASSWORD/DB_DSN 环境变量；非法 DSN 也不再导致参数组装失败。
+// TestBuildRunArgsNoDBCreds 验证 buildRunArgs 输出不再包含
+// DB_PASSWORD/DB_DSN 环境变量（沙箱不再持有数据库凭据）。
 func TestBuildRunArgsNoDBCreds(t *testing.T) {
-	s := &DockerSandbox{image: "img", pidsLimit: 64, dsn: "://bad"}
+	s := &DockerSandbox{image: "img", pidsLimit: 64}
 	args, err := s.buildRunArgs("nl2chart_test", t.TempDir())
 	if err != nil {
-		t.Fatalf("buildRunArgs should not fail on invalid dsn: %v", err)
+		t.Fatalf("buildRunArgs should not fail: %v", err)
 	}
 	for _, a := range args {
 		if strings.HasPrefix(a, "DB_PASSWORD=") || strings.HasPrefix(a, "DB_DSN=") {
@@ -510,7 +509,7 @@ func TestCappedBuffer(t *testing.T) {
 
 // TestNewDockerSandbox 验证构造函数默认值兜底。
 func TestNewDockerSandbox(t *testing.T) {
-	s := NewDockerSandbox(&config.SandboxConfig{}, &config.DatasourceConfig{DSN: "user:pass@tcp(h:3306)/d"})
+	s := NewDockerSandbox(&config.SandboxConfig{})
 	if s.image != DefaultDockerImage {
 		t.Errorf("image = %q, want default %q", s.image, DefaultDockerImage)
 	}
@@ -523,46 +522,11 @@ func TestNewDockerSandbox(t *testing.T) {
 	if s.keepScripts != config.DefaultSandboxKeepScripts {
 		t.Errorf("keepScripts = %d, want %d", s.keepScripts, config.DefaultSandboxKeepScripts)
 	}
-	if s.dsn != "user:pass@tcp(h:3306)/d" {
-		t.Errorf("dsn = %q, want injected value", s.dsn)
-	}
 	if s.scriptDir != config.DefaultScriptDir {
 		t.Errorf("scriptDir = %q, want default %q", s.scriptDir, config.DefaultScriptDir)
 	}
-}
-
-// TestNewDockerSandboxSandboxDSN 验证 SandboxDSN 优先于 DSN：配置了 sandbox_dsn
-// 时沙箱应使用 sandbox_dsn 的值，未配置时回退到主 DSN。
-func TestNewDockerSandboxSandboxDSN(t *testing.T) {
-	// 配置了 sandbox_dsn → 使用 sandbox_dsn
-	s := NewDockerSandbox(&config.SandboxConfig{}, &config.DatasourceConfig{
-		DSN:        "user:pass@tcp(mysql:3306)/db",
-		SandboxDSN: "user:pass@tcp(host.docker.internal:3306)/db",
-	})
-	if s.dsn != "user:pass@tcp(host.docker.internal:3306)/db" {
-		t.Errorf("dsn = %q, want sandbox_dsn value", s.dsn)
-	}
-
-	// 未配置 sandbox_dsn → 回退到主 DSN
-	s2 := NewDockerSandbox(&config.SandboxConfig{}, &config.DatasourceConfig{
-		DSN: "user:pass@tcp(mysql:3306)/db",
-	})
-	if s2.dsn != "user:pass@tcp(mysql:3306)/db" {
-		t.Errorf("dsn = %q, want main dsn fallback value", s2.dsn)
-	}
-}
-
-// TestNewDockerSandboxTimeout 验证 timeout 字段的读取与缺省兜底：
-// 显式配置的 cfg.Timeout（config.Duration）转换为 time.Duration 赋给字段；
-// 缺省时等于 config.DefaultSandboxTimeout。
-func TestNewDockerSandboxTimeout(t *testing.T) {
-	s := NewDockerSandbox(&config.SandboxConfig{Timeout: config.Duration(30 * time.Second)}, nil)
-	if s.timeout != 30*time.Second {
-		t.Errorf("timeout = %v, want 30s", s.timeout)
-	}
-	s2 := NewDockerSandbox(&config.SandboxConfig{}, nil)
-	if s2.timeout != config.DefaultSandboxTimeout {
-		t.Errorf("timeout = %v, want default %v", s2.timeout, config.DefaultSandboxTimeout)
+	if s.timeout != config.DefaultSandboxTimeout {
+		t.Errorf("timeout = %v, want default %v", s.timeout, config.DefaultSandboxTimeout)
 	}
 }
 
@@ -575,7 +539,7 @@ func TestExecuteWithDocker(t *testing.T) {
 	s := NewDockerSandbox(&config.SandboxConfig{
 		MemoryLimit: "256m",
 		CPULimit:    1,
-	}, nil)
+	})
 	s.scriptDir = t.TempDir()
 	s.keepScripts = 5
 
@@ -613,7 +577,7 @@ func TestExecuteTimeoutWithDocker(t *testing.T) {
 	s := NewDockerSandbox(&config.SandboxConfig{
 		MemoryLimit: "256m",
 		CPULimit:    1,
-	}, nil)
+	})
 	s.scriptDir = t.TempDir()
 	s.keepScripts = 5
 
@@ -645,7 +609,7 @@ func TestExecuteEmptyScriptAndNilReceiver(t *testing.T) {
 	}
 
 	// 2. 非 nil 但脚本空字符串/全空格：返回 "script is empty" 错误。
-	s2 := NewDockerSandbox(&config.SandboxConfig{}, nil)
+	s2 := NewDockerSandbox(&config.SandboxConfig{})
 	cases := []string{"", "   ", "\t\n\r"}
 	for _, c := range cases {
 		if _, err := s2.Execute(context.Background(), c, nil); err == nil || !strings.Contains(err.Error(), "script is empty") {

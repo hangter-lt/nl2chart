@@ -23,7 +23,7 @@ func TestFormatMetadataEmpty(t *testing.T) {
 func TestFormatMetadata(t *testing.T) {
 	out := formatMetadata(sampleTables())
 	for _, sub := range []string{
-		"TABLE nl2chart_demo.sales -- 销售明细表",
+		"TABLE demo.nl2chart_demo.sales -- 销售明细表",
 		"- region (varchar): 区域",
 		"- amount (decimal): 销售额",
 	} {
@@ -295,7 +295,7 @@ func TestFormatManifestEmpty(t *testing.T) {
 // TestFormatManifest 验证表名、注释、列数与关键词均被格式化输出
 func TestFormatManifest(t *testing.T) {
 	out := formatManifest(sampleManifests())
-	if !strings.Contains(out, "TABLE nl2chart_demo.sales -- 销售明细表 (2 columns, keywords: 区域,销售额)") {
+	if !strings.Contains(out, "TABLE demo.nl2chart_demo.sales -- 销售明细表 (2 columns, keywords: 区域,销售额)") {
 		t.Errorf("formatManifest output should contain full manifest line, got:\n%s", out)
 	}
 }

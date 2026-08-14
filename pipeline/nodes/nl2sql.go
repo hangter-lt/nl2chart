@@ -18,25 +18,30 @@ import (
 )
 
 // nl2sqlSystemPrompt 是 NL2SQL 节点的系统提示，要求 LLM 输出
-// {"sql": string, "reason": string} 形式的 JSON，并遵守只读查询规则。
-const nl2sqlSystemPrompt = `你是数据可视化系统的 SQL 专家。请基于提供的数据库表结构，把用户的自然语言请求转换为单条 MySQL SELECT（或 WITH/SHOW）查询语句。
+// {"data_source": string, "sql": string, "reason": string} 形式的 JSON，
+// 并遵守只读查询规则。
+const nl2sqlSystemPrompt = `你是数据可视化系统的 SQL 专家。请基于提供的数据库表结构，把用户的自然语言请求转换为单条 SELECT（或 WITH/SHOW）查询语句。
 
 规则：
 - 只输出一条 SQL 语句；不得包含多条语句，结尾不要分号。
 - 只能引用表结构概览中出现的表与列；必要时用反引号包裹标识符。
+- 表全名 = 数据源名.库名.表名（如 sales_pg.public.orders）。生成 SQL 时，表引用使用声明数据源本地方言名（如 public.orders，不加源前缀），并在输出的 data_source 字段中声明目标数据源。
+- data_source 必须为已载入数据源名，取自表结构概览中表全名的第一段。
 - 请求涉及指标计算时，优先使用显式的聚合函数（SUM、COUNT、AVG 等）。
 - 为便于图表渲染，添加合理的 GROUP BY / ORDER BY，并给出合理的 LIMIT。
-- 输出一个 JSON 对象，且必须恰好包含两个字段：
+- 输出一个 JSON 对象，且必须恰好包含三个字段：
+  - "data_source"：字符串，目标数据源名称
   - "sql"：字符串，SQL 语句
   - "reason"：字符串，简要说明该 SQL 如何回答用户请求
 
 只输出 JSON 对象本身，不要使用 markdown 代码块，不要附带任何解释。`
 
-// nl2sqlResult 是 nl2sql 节点要求 LLM 返回的结构化输出：生成的 SQL
-// 语句及其生成理由。
+// nl2sqlResult 是 nl2sql 节点要求 LLM 返回的结构化输出：目标数据源、
+// 生成的 SQL 语句及其生成理由。
 type nl2sqlResult struct {
-	SQL    string `json:"sql"`
-	Reason string `json:"reason"`
+	DataSource string `json:"data_source"`
+	SQL        string `json:"sql"`
+	Reason     string `json:"reason"`
 }
 
 // Nl2SqlNode 是自然语言转 SQL 节点：结合数据库元数据与多轮对话历史，
@@ -133,12 +138,15 @@ func (n *Nl2SqlNode) Invoke(ctx context.Context, st *State) (*State, error) {
 			return nil, fmt.Errorf("nl2sql: generate: %w", err)
 		}
 
-		// 解析并校验结构化输出：JSON 可解析、sql 与 reason 非空、SQL 必须
-		// 是合法的只读查询；任一不满足都作为本次尝试失败触发重试。
+		// 解析并校验结构化输出：JSON 可解析、data_source/sql/reason 非空、
+		// SQL 必须是合法的只读查询；任一不满足都作为本次尝试失败触发重试。
 		var out nl2sqlResult
 		if err := json.Unmarshal([]byte(extractJSON(msg.Content)), &out); err != nil {
 			logLLM("nl2sql", "response_invalid", slog.String("raw", msg.Content), slog.String("error", err.Error()))
 			return nil, fmt.Errorf("nl2sql: parse model output as JSON: %w", err)
+		}
+		if strings.TrimSpace(out.DataSource) == "" {
+			return nil, errors.New("nl2sql: data_source is empty")
 		}
 		if strings.TrimSpace(out.SQL) == "" {
 			return nil, errors.New("nl2sql: generated sql is empty")
@@ -162,7 +170,7 @@ func (n *Nl2SqlNode) Invoke(ctx context.Context, st *State) (*State, error) {
 		retryHint := ""
 		if lastErr != nil {
 			retryHint = fmt.Sprintf(
-				"上一次的输出被拒绝：%v。请只输出一个合法的 JSON 对象 {\"sql\": string, \"reason\": string}；sql 必须是单条 SELECT/WITH/SHOW 语句。", lastErr)
+				"上一次的输出被拒绝：%v。请只输出一个合法的 JSON 对象 {\"data_source\": string, \"sql\": string, \"reason\": string}；data_source 必须为已载入数据源名，sql 必须是单条 SELECT/WITH/SHOW 语句。", lastErr)
 		}
 		return generateOnce(ctx, messages, retryHint)
 	})
@@ -196,7 +204,7 @@ func (n *Nl2SqlNode) Invoke(ctx context.Context, st *State) (*State, error) {
 		attempts++ // 回退尝试计入总尝试次数
 	}
 
-	st.SQL = out.SQL
+	st.SQL = ScriptQuery{DataSource: out.DataSource, SQL: out.SQL}
 	st.Reason = out.Reason
 	st.SqlAttempts = attempts
 	return st, nil

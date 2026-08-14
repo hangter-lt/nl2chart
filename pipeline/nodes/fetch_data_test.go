@@ -61,14 +61,14 @@ func TestFetchDataNodeSuccess(t *testing.T) {
 			},
 		},
 	}
-	n, err := NewFetchData(exec)
+	n, err := NewFetchData(testRegistry("demo", exec))
 	if err != nil {
 		t.Fatalf("NewFetchData: %v", err)
 	}
 
 	st, err := n.Invoke(context.Background(), &State{
 		NL:            "统计各品类销量并聚类",
-		ScriptQueries: []string{"SELECT region, amount FROM sales", "SELECT category FROM categories"},
+		ScriptQueries: []ScriptQuery{sq("demo", "SELECT region, amount FROM sales"), sq("demo", "SELECT category FROM categories")},
 	})
 	if err != nil {
 		t.Fatalf("Invoke: %v", err)
@@ -123,14 +123,14 @@ func TestFetchDataNodeRejectsNonSelect(t *testing.T) {
 	exec := &fakeMultiExecutor{
 		results: []*datasource.QueryResult{sampleResult()},
 	}
-	n, err := NewFetchData(exec)
+	n, err := NewFetchData(testRegistry("demo", exec))
 	if err != nil {
 		t.Fatalf("NewFetchData: %v", err)
 	}
 
 	_, err = n.Invoke(context.Background(), &State{
 		NL:            "恶意请求",
-		ScriptQueries: []string{"DELETE FROM orders"},
+		ScriptQueries: []ScriptQuery{sq("demo", "DELETE FROM orders")},
 	})
 	if err == nil {
 		t.Fatal("Invoke should reject non-SELECT SQL, got nil error")
@@ -147,14 +147,14 @@ func TestFetchDataNodeRejectsNonSelect(t *testing.T) {
 func TestFetchDataNodeExecutorError(t *testing.T) {
 	wantErr := errors.New("connection refused")
 	exec := &fakeMultiExecutor{err: wantErr}
-	n, err := NewFetchData(exec)
+	n, err := NewFetchData(testRegistry("demo", exec))
 	if err != nil {
 		t.Fatalf("NewFetchData: %v", err)
 	}
 
 	_, err = n.Invoke(context.Background(), &State{
 		NL:            "查询失败",
-		ScriptQueries: []string{"SELECT 1", "SELECT 2"},
+		ScriptQueries: []ScriptQuery{sq("demo", "SELECT 1"), sq("demo", "SELECT 2")},
 	})
 	if err == nil {
 		t.Fatal("Invoke should fail on executor error, got nil error")
@@ -169,7 +169,7 @@ func TestFetchDataNodeExecutorError(t *testing.T) {
 
 // TestFetchDataNodeEmptyQueries 验证空 ScriptQueries 返回错误。
 func TestFetchDataNodeEmptyQueries(t *testing.T) {
-	n, err := NewFetchData(&fakeMultiExecutor{})
+	n, err := NewFetchData(testRegistry("demo", &fakeMultiExecutor{}))
 	if err != nil {
 		t.Fatalf("NewFetchData: %v", err)
 	}

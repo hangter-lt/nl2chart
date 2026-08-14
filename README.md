@@ -40,7 +40,7 @@
 │   └── nodes/           # clarify / nl2sql / execute / option_gen 节点
 ├── agent/               # Agent 化：Pipeline 编译为 GraphTool，挂载 Eino ADK ChatModelAgent
 ├── model/               # OpenAI 兼容 ChatModel 封装
-├── datasource/          # MySQL 元数据读取、只读执行、SQL 校验
+├── datasource/          # mysql/postgres/clickhouse 元数据读取、只读执行、SQL 校验
 ├── chart/               # ECharts option 生成与校验
 ├── config/              # 配置加载（yaml + env 展开 + 校验）
 ├── docs/sample/         # 示例数据库脚本（销售/产品/订单/营销/HR 多域表）
@@ -51,7 +51,7 @@
 ## 环境要求
 
 - Go 1.21+（本项目 `go.mod` 声明 1.26.5）
-- MySQL 8.0+（作为数据源）
+- 数据源（可选其一或多个）：MySQL 8.0+ / PostgreSQL / ClickHouse
 - DeepSeek（或任意 OpenAI 兼容）API Key
 
 ## 快速开始
@@ -88,11 +88,13 @@ model:
 mysql -u root -p < docs/sample/schema.sql
 ```
 
-修改 `config.yaml` 中的数据源连接：
+修改 `config.yaml` 中的数据源连接。数据源采用 `datasources` 列表（唯一形态，无默认数据源），支持 mysql / postgres / clickhouse，可同时载入多个：
 
 ```yaml
-datasource:
-  dsn: "root:123456@tcp(127.0.0.1:3306)/nl2chart_demo?parseTime=true&charset=utf8mb4"
+datasources:
+  - name: demo                 # 数据源名，用于限定表名（<源名>.<库名>.<表名>）与查询路由
+    type: mysql
+    dsn: "root:123456@tcp(127.0.0.1:3306)/nl2chart_demo?parseTime=true&charset=utf8mb4"
 ```
 
 ### 3. 运行
@@ -177,12 +179,19 @@ go run ./cmd/demo -c config.yaml -agent
 | `model.api_key` | API Key，支持 `${ENV}` 展开 | 必填 |
 | `model.name` | 模型名 | `deepseek-chat` |
 | `model.temperature` | 生成温度，建议低温 | `0.1` |
-| `datasource.type` | 数据源类型 | `mysql` |
-| `datasource.dsn` | 只读账号 DSN | 空（未配置则执行节点报错） |
-| `datasource.meta_dsn` | 元数据读取 DSN（可复用主 DSN） | 空 |
-| `datasource.max_rows` | 单次查询最大返回行数 | `1000` |
-| `datasource.query_timeout` | 查询超时 | `30s` |
-| `datasource.max_concurrency` | 并发上限 | `4` |
+| `datasources[].name` | 数据源名，用于限定表名（`<源名>.<库名>.<表名>`）与查询路由，禁止含 `.` | 必填 |
+| `datasources[].type` | 数据源类型（`mysql`/`postgres`/`clickhouse`） | `mysql` |
+| `datasources[].dsn` | 只读账号 DSN | 空（未配置则执行节点报错） |
+| `datasources[].meta_dsn` | 元数据读取 DSN（可复用主 DSN） | 空 |
+| `datasources[].schemas` | 限定元数据扫描的库，留空按各类型默认规则枚举 | 空 |
+| `datasources[].whitelist_mode` | 白名单模式：`true` 时仅 `include_tables` 内表可被系统查询 | `false` |
+| `datasources[].include_tables` | 白名单条目：`schema.table` / `schema.*` / `*` / 裸 `table` | 空 |
+| `datasources[].max_rows` | 单次查询最大返回行数 | `1000` |
+| `datasources[].query_timeout` | 查询超时 | `30s` |
+| `datasources[].max_concurrency` | 并发上限 | `4` |
+| `meta_cache.dir` | 元数据缓存目录（顶层全局配置，作用于所有数据源） | `./meta` |
+| `meta_cache.sample_categories` | 是否采样低基数列值 | `true` |
+| `meta_cache.max_sample_values` | 低基数列最大采样值数 | `20` |
 | `retry.max_attempts` | 模型调用重试次数 | `1` |
 | `retry.initial_backoff` | 重试初始退避 | `500ms` |
 | `sandbox.enabled` | 是否启用 Python 沙箱执行（关闭时 python 分支报「python 沙箱未配置」错误） | `false` |
@@ -200,6 +209,15 @@ go run ./cmd/demo -c config.yaml -agent
 | `debug.devops.enable` | 是否启用 Eino Dev 可视化调试服务 | `false` |
 | `debug.devops.ip` | Eino Dev 调试服务监听地址 | `127.0.0.1` |
 | `debug.devops.port` | Eino Dev 调试服务监听端口 | `52538` |
+
+## 多数据源与白名单模式
+
+- **无默认数据源**：所有已载入数据源同时参与运算，查询必须显式声明 `data_source`，执行节点按声明路由到对应数据源。
+- **表以限定名呈现**：表在 prompt 中以 `<源名>.<库名>.<表名>` 呈现；生成的 SQL 表引用使用声明源本地方言名（不加源前缀），并在输出中声明 `data_source`。
+- **LLM 输出契约**：nl2sql 输出 `{"data_source","sql","reason"}`；gen_queries 输出 `{"queries":[{"data_source","sql"}],"reason"}`。
+- **白名单模式**：`whitelist_mode=true` 时，仅 `include_tables` 内的表可被系统查询（元数据收敛 + 查询期强制校验双保险）。条目格式：`schema.table` / `schema.*` / `*` / 裸 `table`。
+- **旧 `datasource:` 单源块已废弃**（有意的 BREAKING 变更）：配置校验会报错并提示迁移，请改为 `datasources:` 列表，并补上 `name` 与 `type` 字段。
+- **沙箱断网**：Python 沙箱强制 `--network none` 完全断网，不暴露任何数据库连接凭据。
 
 ## 沙箱脚本执行（M6）
 

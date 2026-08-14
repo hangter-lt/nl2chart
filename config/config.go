@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -23,6 +24,10 @@ const (
 	DefaultQueryTimeout = 30 * time.Second
 	// DefaultMaxConcurrency 查询默认最大并发度。
 	DefaultMaxConcurrency = 4
+	// DefaultMetaCacheDir 元数据缓存默认目录。
+	DefaultMetaCacheDir = "./meta"
+	// DefaultMaxSampleValues 分类列采样默认最大去重值数量。
+	DefaultMaxSampleValues = 20
 	// DefaultMaxAttempts 默认最大重试次数。
 	DefaultMaxAttempts = 1
 	// DefaultInitialBackoff 默认初始重试退避时长。
@@ -47,12 +52,34 @@ const (
 	DefaultDevopsPort = "52538"
 )
 
+// 支持的数据源类型。
+const (
+	// TypeMySQL MySQL 数据源。
+	TypeMySQL = "mysql"
+	// TypePostgres PostgreSQL 数据源。
+	TypePostgres = "postgres"
+	// TypeClickHouse ClickHouse 数据源。
+	TypeClickHouse = "clickhouse"
+)
+
+// SupportedSourceTypes 支持的数据源类型集合（校验用）。
+var SupportedSourceTypes = map[string]bool{
+	TypeMySQL:      true,
+	TypePostgres:   true,
+	TypeClickHouse: true,
+}
+
 // Config 是应用总配置，对应配置文件（如 config.yaml）的顶层结构。
 type Config struct {
 	// Model 大语言模型相关配置。
 	Model ModelConfig `yaml:"model"`
-	// Datasource 数据源相关配置。
-	Datasource DatasourceConfig `yaml:"datasource"`
+	// Datasources 数据源配置列表（唯一数据源形态）：全部数据源同时载入并参与运算，无默认数据源。
+	Datasources []SourceConfig `yaml:"datasources"`
+	// Datasource 旧单源配置块（已废弃，有意的 BREAKING 变更）。
+	// 仅用于在 Validate 中检测残留并提示迁移，业务层不再使用。
+	Datasource *DatasourceConfig `yaml:"datasource"`
+	// MetaCache 元数据缓存全局配置（作用于所有数据源）。
+	MetaCache MetaCacheConfig `yaml:"meta_cache"`
 	// Retry 请求重试相关配置。
 	Retry RetryConfig `yaml:"retry"`
 	// Sandbox Python 沙箱执行相关配置。
@@ -77,26 +104,42 @@ type ModelConfig struct {
 	Temperature float64 `yaml:"temperature"`
 }
 
-// DatasourceConfig 数据源配置。
-type DatasourceConfig struct {
-	// Type 数据源类型（如 mysql）。
+// SourceConfig 单个数据源配置。
+type SourceConfig struct {
+	// Name 数据源名称，用于限定表名（<源名>.<库名>.<表名>）与查询路由，禁止包含 "."。
+	Name string `yaml:"name"`
+	// Type 数据源类型：mysql / postgres / clickhouse。
 	Type string `yaml:"type"`
 	// DSN 用于执行查询的数据库连接串。
 	DSN string `yaml:"dsn"`
 	// MetaDSN 用于读取元数据的连接串，为空时复用 DSN。
 	MetaDSN string `yaml:"meta_dsn"`
 	// SandboxDSN 沙箱容器内连接数据库的连接串，为空时复用 DSN。
-	// 当沙箱使用默认 bridge 网络时，可通过此字段指定 host.docker.internal
-	// 经宿主机端口映射访问 DB 容器。
 	SandboxDSN string `yaml:"sandbox_dsn"`
-	// MaxRows 单次查询返回的最大行数。
+	// Schemas 限定元数据扫描的 schema（库）列表，为空时按各类型默认规则枚举。
+	Schemas []string `yaml:"schemas"`
+	// WhitelistMode 是否开启白名单模式。开启后仅白名单内的表可被系统查询。
+	WhitelistMode bool `yaml:"whitelist_mode"`
+	// IncludeTables 白名单表条目，格式：schema.table / schema.* / * / 裸 table。
+	IncludeTables []string `yaml:"include_tables"`
+	// MaxRows 单次查询返回的最大行数，缺省回退 DefaultMaxRows。
 	MaxRows int `yaml:"max_rows"`
-	// QueryTimeout 单次查询超时时间。
+	// QueryTimeout 单次查询超时时间，缺省回退 DefaultQueryTimeout。
 	QueryTimeout Duration `yaml:"query_timeout"`
-	// MaxConcurrency 查询最大并发度。
+	// MaxConcurrency 查询最大并发度，缺省回退 DefaultMaxConcurrency。
 	MaxConcurrency int `yaml:"max_concurrency"`
-	// MetaCache 元数据按需加载缓存配置。
-	MetaCache MetaCacheConfig `yaml:"meta_cache"`
+}
+
+// DatasourceConfig 旧单源数据源配置（已废弃）。
+// 仅保留用于检测旧 `datasource` 配置块残留并提示迁移；业务层不再使用。
+type DatasourceConfig struct {
+	Type           string   `yaml:"type"`
+	DSN            string   `yaml:"dsn"`
+	MetaDSN        string   `yaml:"meta_dsn"`
+	SandboxDSN     string   `yaml:"sandbox_dsn"`
+	MaxRows        int      `yaml:"max_rows"`
+	QueryTimeout   Duration `yaml:"query_timeout"`
+	MaxConcurrency int      `yaml:"max_concurrency"`
 }
 
 // MetaCacheConfig 元数据按需加载缓存配置。
@@ -223,20 +266,14 @@ func (c *Config) applyDefaults() {
 	if c.Model.Temperature == 0 {
 		c.Model.Temperature = DefaultTemperature
 	}
-	if c.Datasource.MaxRows == 0 {
-		c.Datasource.MaxRows = DefaultMaxRows
+	for i := range c.Datasources {
+		c.Datasources[i].applyDefaults()
 	}
-	if c.Datasource.QueryTimeout == 0 {
-		c.Datasource.QueryTimeout = Duration(DefaultQueryTimeout)
+	if c.MetaCache.Dir == "" {
+		c.MetaCache.Dir = DefaultMetaCacheDir
 	}
-	if c.Datasource.MaxConcurrency == 0 {
-		c.Datasource.MaxConcurrency = DefaultMaxConcurrency
-	}
-	if c.Datasource.MetaCache.Dir == "" {
-		c.Datasource.MetaCache.Dir = "./meta"
-	}
-	if c.Datasource.MetaCache.MaxSampleValues == 0 {
-		c.Datasource.MetaCache.MaxSampleValues = 20
+	if c.MetaCache.MaxSampleValues == 0 {
+		c.MetaCache.MaxSampleValues = DefaultMaxSampleValues
 	}
 	if c.Retry.MaxAttempts == 0 {
 		c.Retry.MaxAttempts = DefaultMaxAttempts
@@ -273,6 +310,19 @@ func (c *Config) applyDefaults() {
 	}
 }
 
+// applyDefaults 为单个数据源填充缺省查询参数。
+func (s *SourceConfig) applyDefaults() {
+	if s.MaxRows == 0 {
+		s.MaxRows = DefaultMaxRows
+	}
+	if s.QueryTimeout == 0 {
+		s.QueryTimeout = Duration(DefaultQueryTimeout)
+	}
+	if s.MaxConcurrency == 0 {
+		s.MaxConcurrency = DefaultMaxConcurrency
+	}
+}
+
 // expandEnv 将 APIKey 中的 ${VAR} 占位符替换为对应的环境变量值，
 // 便于以环境变量方式注入密钥而无需明文写入配置文件。
 func (c *Config) expandEnv() {
@@ -289,6 +339,65 @@ func (c *Config) Validate() error {
 	}
 	if c.Retry.MaxAttempts < 0 {
 		return errors.New("retry.max_attempts must not be negative")
+	}
+	// 旧单源 datasource 块已废弃：无论 datasources 是否已配置，残留旧块都必须报错提示迁移。
+	if c.Datasource != nil {
+		return errors.New("datasource block is deprecated (已废弃): migrate to the datasources list with per-source name/type, see config.example.yaml")
+	}
+	if len(c.Datasources) == 0 {
+		return errors.New("datasources is empty: configure at least one datasource")
+	}
+	seen := make(map[string]bool, len(c.Datasources))
+	for i, ds := range c.Datasources {
+		if err := ds.validate(); err != nil {
+			return fmt.Errorf("datasources[%d] %q: %w", i, ds.Name, err)
+		}
+		if seen[ds.Name] {
+			return fmt.Errorf("datasource name %q is duplicated", ds.Name)
+		}
+		seen[ds.Name] = true
+	}
+	return nil
+}
+
+// validate 校验单个数据源配置。
+func (s *SourceConfig) validate() error {
+	if s.Name == "" {
+		return errors.New("name is required")
+	}
+	if strings.Contains(s.Name, ".") {
+		return errors.New("name must not contain '.' (it conflicts with qualified table name <source>.<schema>.<table>)")
+	}
+	if !SupportedSourceTypes[s.Type] {
+		return fmt.Errorf("unsupported type %q (supported: %s, %s, %s)", s.Type, TypeMySQL, TypePostgres, TypeClickHouse)
+	}
+	if s.DSN == "" {
+		return errors.New("dsn is required")
+	}
+	if s.WhitelistMode && len(s.IncludeTables) == 0 {
+		return errors.New("whitelist_mode is true but include_tables is empty (a whitelist needs at least one entry)")
+	}
+	for _, entry := range s.IncludeTables {
+		if err := validateWhitelistEntry(entry); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateWhitelistEntry 校验白名单条目格式：schema.table / schema.* / * / 裸 table。
+func validateWhitelistEntry(entry string) error {
+	if entry == "" {
+		return errors.New("include_tables entry is empty")
+	}
+	parts := strings.Split(entry, ".")
+	if len(parts) > 2 {
+		return fmt.Errorf("invalid include_tables entry %q (expected schema.table, schema.*, * or table)", entry)
+	}
+	for _, p := range parts {
+		if p == "" {
+			return fmt.Errorf("invalid include_tables entry %q (expected schema.table, schema.*, * or table)", entry)
+		}
 	}
 	return nil
 }

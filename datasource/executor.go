@@ -133,7 +133,8 @@ func scanQuoted(raw string, start int, quote byte) (int, error) {
 
 // execQuery 执行查询并组装 QueryResult：读取列信息、逐行扫描并归一化值类型，
 // 超出 maxRows 的部分截断，并通过 Truncated 标记结果是否被截断。
-func execQuery(ctx context.Context, db *sql.DB, query string, maxRows int, timeout time.Duration) (*QueryResult, error) {
+// classify 由方言提供，将驱动报告的原生类型归一化为 ColumnType。
+func execQuery(ctx context.Context, db *sql.DB, query string, maxRows int, timeout time.Duration, classify func(raw string) ColumnType) (*QueryResult, error) {
 	if db == nil {
 		return nil, errors.New("sql executor: database handle is nil")
 	}
@@ -168,7 +169,7 @@ func execQuery(ctx context.Context, db *sql.DB, query string, maxRows int, timeo
 
 	types := make([]ColumnType, len(columns))
 	for i, ct := range colTypes {
-		types[i] = runtimeColumnType(ct)
+		types[i] = runtimeColumnType(ct, classify)
 	}
 
 	// 多取一行用于判断结果是否超限被截断。
@@ -214,14 +215,15 @@ func execQuery(ctx context.Context, db *sql.DB, query string, maxRows int, timeo
 
 // runtimeColumnType 根据驱动报告的原生类型推导列的分类。对不含精度信息的
 // TINYINT/BIT，补充其长度以便区分布尔（长度 1）与数值。
-func runtimeColumnType(ct *sql.ColumnType) ColumnType {
+// classify 由方言提供（如 MySQL 的 classifyDataType）。
+func runtimeColumnType(ct *sql.ColumnType, classify func(raw string) ColumnType) ColumnType {
 	raw := strings.ToUpper(ct.DatabaseTypeName())
 	if (raw == "TINYINT" || raw == "BIT") && !strings.Contains(raw, "(") {
 		if length, ok := ct.Length(); ok {
 			raw = fmt.Sprintf("%s(%d)", raw, length)
 		}
 	}
-	return classifyDataType(raw)
+	return classify(raw)
 }
 
 // normalizeValue 将扫描得到的原始值归一化为稳定的 Go 类型：字节切片转字符串、

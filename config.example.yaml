@@ -5,21 +5,43 @@ model:
   name: deepseek-v4-flash            # 模型 id 可配置
   temperature: 0.1              # 生成 SQL/JSON 建议低温
 
-datasource:
-  type: mysql
-  dsn: "user:password@tcp(localhost:3306)/nl2chart?charset=utf8&parseTime=True&loc=Local"                       # 只读账号 DSN
-  meta_dsn: "user:password@tcp(localhost:3306)/nl2chart?charset=utf8&parseTime=True&loc=Local"                  # 元数据读取可复用主 DSN 或独立
-  max_rows: 1000
-  query_timeout: 30s
-  max_concurrency: 4
-  meta_cache:
-    dir: "./meta"
+# 数据源：唯一配置形态为 datasources 列表（无默认数据源，全部数据源同时载入并参与运算）。
+# 支持类型：mysql / postgres / clickhouse。查询必须显式声明 data_source，按声明路由执行。
+datasources:
+  - name: metrics_ck                 # 数据源名，用于限定表名（<源名>.<库名>.<表名>）与查询路由，禁止含 "."
+    type: clickhouse
+    dsn: "clickhouse://user:password@ck-host:9000/default"   # 只读账号 DSN
+    meta_dsn: ""                     # 元数据读取 DSN，留空复用 dsn
+    schemas: ["default"]             # 限定元数据扫描的库，留空按各类型默认规则枚举
+    max_rows: 1000                   # 单次查询最大返回行数
+    query_timeout: 30s
+    max_concurrency: 4
+
+  - name: sales_pg                   # PostgreSQL 数据源 + 白名单模式示例
+    type: postgres
+    dsn: "postgres://user:password@pg-host:5432/sales?sslmode=disable"
+    schemas: ["public"]
+    whitelist_mode: true             # 开启白名单模式：仅 include_tables 内的表可被系统查询
+    include_tables:                  # 白名单条目：schema.table / schema.* / * / 裸 table
+      - "public.orders"
+      - "public.customers"
+      - "public.dim_*"
+
+  - name: orders_mysql               # MySQL 数据源（非白名单模式，全量表可查）
+    type: mysql
+    dsn: "user:password@tcp(mysql-host:3306)/orders?charset=utf8&parseTime=True&loc=Local"
+    meta_dsn: ""                     # 元数据读取可复用 dsn 或独立
+
+meta_cache:                    # 元数据缓存（顶层全局配置，作用于所有数据源）
+  dir: "./meta"
+  sample_categories: true      # 是否采样低基数列值
+  max_sample_values: 20
 
 retry:
   max_attempts: 1
   initial_backoff: 500ms
 
-sandbox:                        # Python 沙箱脚本执行功能；依赖白名单见 docker/python-sandbox/requirements.txt；数据源统一复用 datasource 只读账号（密码仅环境变量注入，不落配置/日志）
+sandbox:                        # Python 沙箱脚本执行功能；依赖白名单见 docker/python-sandbox/requirements.txt；沙箱断网，不暴露任何数据库凭据
   enabled: true
   docker_image: nl2chart-python:3.12
   memory_limit: 512m

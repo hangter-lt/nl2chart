@@ -157,7 +157,7 @@ func (m *pipelineFakeModel) Generate(_ context.Context, in []*schema.Message, _ 
 		return &schema.Message{Role: schema.Assistant, Content: `{"mode": "sql", "reason": "test routed"}`}, nil
 	case strings.Contains(s, "SQL 专家"):
 		m.mark("nl2sql")
-		return &schema.Message{Role: schema.Assistant, Content: `{"sql": "SELECT region, SUM(amount) AS amount FROM sales GROUP BY region ORDER BY amount DESC", "reason": "test sql"}`}, nil
+		return &schema.Message{Role: schema.Assistant, Content: `{"data_source": "injected", "sql": "SELECT region, SUM(amount) AS amount FROM sales GROUP BY region ORDER BY amount DESC", "reason": "test sql"}`}, nil
 	case strings.Contains(s, "数据可视化专家"):
 		m.mark("option_gen")
 		return &schema.Message{Role: schema.Assistant, Content: `{"type": "bar", "title": {"text": "华东区销售额"}, "xAxis": {"type": "category", "data": ["华东"]}, "yAxis": {"type": "value"}, "series": [{"name": "销售额", "type": "bar", "data": [128000]}]}`}, nil

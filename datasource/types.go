@@ -36,6 +36,8 @@ type QueryResult struct {
 
 // TableMeta 描述一张表的元数据信息。
 type TableMeta struct {
+	// Source 表所属的数据源名称（对应 SourceConfig.Name），用于跨源区分同名表。
+	Source string `json:"source,omitempty"`
 	// Schema 表所属的库（schema）名称。
 	Schema string `json:"schema"`
 	// Name 表名。
@@ -102,6 +104,8 @@ type Executor interface {
 // TableManifest 是表的轻量级头信息，用于 clarify 阶段判断意图清晰度与候选表选择，
 // 不包含完整列结构以减少 token 消耗。
 type TableManifest struct {
+	// Source 表所属的数据源名称（对应 SourceConfig.Name）。
+	Source string `json:"source,omitempty"`
 	// Schema 表所属的库（schema）名称。
 	Schema string `json:"schema"`
 	// Name 表名。

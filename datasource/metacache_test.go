@@ -62,7 +62,7 @@ func sampleTables() []*TableMeta {
 }
 
 // writeCacheFileForTest 在指定目录写入一份缓存文件，用于预置命中/失效场景。
-func writeCacheFileForTest(t *testing.T, dir, schema string, tables []*TableMeta, hash string) {
+func writeCacheFileForTest(t *testing.T, dir, source, schema string, tables []*TableMeta, hash string) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatalf("mkdir %s: %v", dir, err)
@@ -76,16 +76,16 @@ func writeCacheFileForTest(t *testing.T, dir, schema string, tables []*TableMeta
 	if err != nil {
 		t.Fatalf("marshal cache file: %v", err)
 	}
-	path := filepath.Join(dir, schema+".json")
+	path := filepath.Join(dir, source+"-"+schema+".json")
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatalf("write cache file %s: %v", path, err)
 	}
 }
 
 // readCacheFileForTest 读取缓存文件内容用于断言。
-func readCacheFileForTest(t *testing.T, dir, schema string) *metaCacheFile {
+func readCacheFileForTest(t *testing.T, dir, source, schema string) *metaCacheFile {
 	t.Helper()
-	path := filepath.Join(dir, schema+".json")
+	path := filepath.Join(dir, source+"-"+schema+".json")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read cache file %s: %v", path, err)
@@ -112,7 +112,7 @@ func TestNewMetaCacheFirstRun(t *testing.T) {
 	tables := sampleTables()
 	provider := &fakeMetaProvider{tables: tables}
 
-	cache, err := NewMetaCache(provider, dir, "shop")
+	cache, err := NewMetaCache(provider, dir, "demo", "shop")
 	if err != nil {
 		t.Fatalf("NewMetaCache: %v", err)
 	}
@@ -121,7 +121,7 @@ func TestNewMetaCacheFirstRun(t *testing.T) {
 	}
 
 	// 缓存文件应当被创建。
-	cf := readCacheFileForTest(t, dir, "shop")
+	cf := readCacheFileForTest(t, dir, "demo", "shop")
 	if cf.Schema != "shop" {
 		t.Errorf("cache schema = %q, want %q", cf.Schema, "shop")
 	}
@@ -150,10 +150,10 @@ func TestNewMetaCacheCacheHit(t *testing.T) {
 	dir := t.TempDir()
 	tables := sampleTables()
 	// 预写一份带正确 hash 的缓存文件。
-	writeCacheFileForTest(t, dir, "shop", tables, computeHash(tables))
+	writeCacheFileForTest(t, dir, "demo", "shop", tables, computeHash(tables))
 
 	provider := &fakeMetaProvider{tables: tables}
-	cache, err := NewMetaCache(provider, dir, "shop")
+	cache, err := NewMetaCache(provider, dir, "demo", "shop")
 	if err != nil {
 		t.Fatalf("NewMetaCache: %v", err)
 	}
@@ -180,10 +180,10 @@ func TestNewMetaCacheCacheStale(t *testing.T) {
 	dir := t.TempDir()
 	tables := sampleTables()
 	// 预写一份 hash 错误的缓存文件（模拟文件与表集合摘要不一致）。
-	writeCacheFileForTest(t, dir, "shop", tables, "stale-hash")
+	writeCacheFileForTest(t, dir, "demo", "shop", tables, "stale-hash")
 
 	provider := &fakeMetaProvider{tables: tables}
-	cache, err := NewMetaCache(provider, dir, "shop")
+	cache, err := NewMetaCache(provider, dir, "demo", "shop")
 	if err != nil {
 		t.Fatalf("NewMetaCache: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestNewMetaCacheCacheStale(t *testing.T) {
 	}
 
 	// 缓存文件应被覆盖为正确 hash。
-	cf := readCacheFileForTest(t, dir, "shop")
+	cf := readCacheFileForTest(t, dir, "demo", "shop")
 	if cf.Hash != computeHash(tables) {
 		t.Errorf("cache hash = %q, want %q", cf.Hash, computeHash(tables))
 	}
@@ -208,20 +208,109 @@ func TestNewMetaCacheCacheStale(t *testing.T) {
 	}
 }
 
+// TestNewMetaCacheWhitelistChanged 验证白名单变更（hash 未变）时缓存失效重建，
+// 保证 include_tables 调整后元数据收敛同步生效。
+func TestNewMetaCacheWhitelistChanged(t *testing.T) {
+	dir := t.TempDir()
+	tables := sampleTables()
+	// 预写缓存文件：表集合 hash 正确，但白名单签名为旧值（旧白名单只含 sales）。
+	oldWl, err := NewWhitelist([]string{"shop.sales"})
+	if err != nil {
+		t.Fatalf("NewWhitelist(old): %v", err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	cf := &metaCacheFile{
+		Schema:    "shop",
+		Hash:      computeHash(tables),
+		Whitelist: oldWl.Signature(),
+		Tables:    tables,
+	}
+	data, err := json.MarshalIndent(cf, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "demo-shop.json"), data, 0o644); err != nil {
+		t.Fatalf("write cache file: %v", err)
+	}
+
+	// 当前白名单新增 products：签名与文件不一致 → 应判定失效并重新拉取。
+	newWl, err := NewWhitelist([]string{"shop.sales", "shop.products"})
+	if err != nil {
+		t.Fatalf("NewWhitelist(new): %v", err)
+	}
+	provider := &fakeMetaProvider{tables: tables}
+	cache, err := NewMetaCache(provider, dir, "demo", "shop", WithWhitelist(newWl))
+	if err != nil {
+		t.Fatalf("NewMetaCache: %v", err)
+	}
+	if provider.calls != 1 {
+		t.Errorf("provider calls = %d, want 1 (whitelist change should re-dump)", provider.calls)
+	}
+	// 重新落盘的缓存文件应记录新白名单签名。
+	cf2 := readCacheFileForTest(t, dir, "demo", "shop")
+	if cf2.Whitelist != newWl.Signature() {
+		t.Errorf("cache whitelist signature = %q, want %q", cf2.Whitelist, newWl.Signature())
+	}
+	// 内存表应来自新拉取的白名单过滤结果。
+	got, err := cache.GetAllTables(context.Background())
+	if err != nil {
+		t.Fatalf("GetAllTables: %v", err)
+	}
+	if len(got) != 2 {
+		t.Errorf("GetAllTables count = %d, want 2", len(got))
+	}
+}
+
+// TestNewMetaCacheWhitelistHit 验证白名单签名一致时缓存命中，不重复拉取。
+func TestNewMetaCacheWhitelistHit(t *testing.T) {
+	dir := t.TempDir()
+	tables := sampleTables()
+	wl, err := NewWhitelist([]string{"shop.sales", "shop.products"})
+	if err != nil {
+		t.Fatalf("NewWhitelist: %v", err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	cf := &metaCacheFile{
+		Schema:    "shop",
+		Hash:      computeHash(tables),
+		Whitelist: wl.Signature(),
+		Tables:    tables,
+	}
+	data, err := json.MarshalIndent(cf, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "demo-shop.json"), data, 0o644); err != nil {
+		t.Fatalf("write cache file: %v", err)
+	}
+
+	provider := &fakeMetaProvider{tables: tables}
+	if _, err := NewMetaCache(provider, dir, "demo", "shop", WithWhitelist(wl)); err != nil {
+		t.Fatalf("NewMetaCache: %v", err)
+	}
+	if provider.calls != 0 {
+		t.Errorf("provider calls = %d, want 0 (same whitelist signature should hit cache)", provider.calls)
+	}
+}
+
 // TestNewMetaCacheCorruptedFile 验证缓存文件为非法 JSON 时重新拉取。
 func TestNewMetaCacheCorruptedFile(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	path := filepath.Join(dir, "shop.json")
+	path := filepath.Join(dir, "demo-shop.json")
 	if err := os.WriteFile(path, []byte("{not valid json"), 0o644); err != nil {
 		t.Fatalf("write corrupted file: %v", err)
 	}
 
 	tables := sampleTables()
 	provider := &fakeMetaProvider{tables: tables}
-	cache, err := NewMetaCache(provider, dir, "shop")
+	cache, err := NewMetaCache(provider, dir, "demo", "shop")
 	if err != nil {
 		t.Fatalf("NewMetaCache: %v", err)
 	}
@@ -241,7 +330,7 @@ func TestNewMetaCacheCorruptedFile(t *testing.T) {
 func TestRefresh(t *testing.T) {
 	dir := t.TempDir()
 	provider := &fakeMetaProvider{tables: sampleTables()}
-	cache, err := NewMetaCache(provider, dir, "shop")
+	cache, err := NewMetaCache(provider, dir, "demo", "shop")
 	if err != nil {
 		t.Fatalf("NewMetaCache: %v", err)
 	}
@@ -265,7 +354,7 @@ func TestRefresh(t *testing.T) {
 	}
 
 	// 缓存文件应被新表覆盖。
-	cf := readCacheFileForTest(t, dir, "shop")
+	cf := readCacheFileForTest(t, dir, "demo", "shop")
 	if len(cf.Tables) != 1 || cf.Tables[0].Name != "orders" {
 		t.Errorf("after refresh cache tables = %v, want [orders]", tableNames(cf.Tables))
 	}
@@ -284,7 +373,7 @@ func TestRefresh(t *testing.T) {
 func TestGetManifest(t *testing.T) {
 	dir := t.TempDir()
 	provider := &fakeMetaProvider{tables: sampleTables()}
-	cache, err := NewMetaCache(provider, dir, "shop")
+	cache, err := NewMetaCache(provider, dir, "demo", "shop")
 	if err != nil {
 		t.Fatalf("NewMetaCache: %v", err)
 	}
@@ -342,7 +431,7 @@ func TestGetManifest(t *testing.T) {
 func TestGetTablesByNames(t *testing.T) {
 	dir := t.TempDir()
 	provider := &fakeMetaProvider{tables: sampleTables()}
-	cache, err := NewMetaCache(provider, dir, "shop")
+	cache, err := NewMetaCache(provider, dir, "demo", "shop")
 	if err != nil {
 		t.Fatalf("NewMetaCache: %v", err)
 	}
@@ -367,7 +456,7 @@ func TestGetTablesByNames(t *testing.T) {
 func TestGetTablesByNamesCaseInsensitive(t *testing.T) {
 	dir := t.TempDir()
 	provider := &fakeMetaProvider{tables: sampleTables()}
-	cache, err := NewMetaCache(provider, dir, "shop")
+	cache, err := NewMetaCache(provider, dir, "demo", "shop")
 	if err != nil {
 		t.Fatalf("NewMetaCache: %v", err)
 	}
@@ -392,7 +481,7 @@ func TestGetTablesByNamesCaseInsensitive(t *testing.T) {
 func TestGetTablesByNamesEmpty(t *testing.T) {
 	dir := t.TempDir()
 	provider := &fakeMetaProvider{tables: sampleTables()}
-	cache, err := NewMetaCache(provider, dir, "shop")
+	cache, err := NewMetaCache(provider, dir, "demo", "shop")
 	if err != nil {
 		t.Fatalf("NewMetaCache: %v", err)
 	}
@@ -410,7 +499,7 @@ func TestGetAllTables(t *testing.T) {
 	dir := t.TempDir()
 	tables := sampleTables()
 	provider := &fakeMetaProvider{tables: tables}
-	cache, err := NewMetaCache(provider, dir, "shop")
+	cache, err := NewMetaCache(provider, dir, "demo", "shop")
 	if err != nil {
 		t.Fatalf("NewMetaCache: %v", err)
 	}
@@ -545,25 +634,25 @@ func TestAggregateColumnKeywordsStopWords(t *testing.T) {
 
 // TestNewMetaCacheNilProvider 验证 nil MetaProvider 返回错误。
 func TestNewMetaCacheNilProvider(t *testing.T) {
-	_, err := NewMetaCache(nil, t.TempDir(), "shop")
+	_, err := NewMetaCache(nil, t.TempDir(), "demo", "shop")
 	if err == nil {
 		t.Fatal("NewMetaCache with nil provider should fail")
 	}
 }
 
-// TestNewMetaCacheEmptySchema 验证空 schema 返回错误。
-func TestNewMetaCacheEmptySchema(t *testing.T) {
+// TestNewMetaCacheEmptySource 验证空 source 返回错误（schema 可为空，回退 "default"）。
+func TestNewMetaCacheEmptySource(t *testing.T) {
 	provider := &fakeMetaProvider{tables: sampleTables()}
-	_, err := NewMetaCache(provider, t.TempDir(), "")
+	_, err := NewMetaCache(provider, t.TempDir(), "", "shop")
 	if err == nil {
-		t.Fatal("NewMetaCache with empty schema should fail")
+		t.Fatal("NewMetaCache with empty source should fail")
 	}
 }
 
 // TestNewMetaCacheProviderError 验证 MetaProvider 返回错误时构造失败。
 func TestNewMetaCacheProviderError(t *testing.T) {
 	provider := &errorMetaProvider{}
-	_, err := NewMetaCache(provider, t.TempDir(), "shop")
+	_, err := NewMetaCache(provider, t.TempDir(), "demo", "shop")
 	if err == nil {
 		t.Fatal("NewMetaCache should fail when MetaProvider returns error")
 	}
@@ -677,7 +766,7 @@ func TestNewMetaCacheWithSampling(t *testing.T) {
 		fakeMetaProvider: &fakeMetaProvider{tables: tables},
 	}
 
-	cache, err := NewMetaCache(provider, dir, "shop", WithCategorySampling(true, 20))
+	cache, err := NewMetaCache(provider, dir, "demo", "shop", WithCategorySampling(true, 20))
 	if err != nil {
 		t.Fatalf("NewMetaCache: %v", err)
 	}
@@ -687,7 +776,7 @@ func TestNewMetaCacheWithSampling(t *testing.T) {
 	}
 
 	// 采样值应被写入缓存文件。
-	cf := readCacheFileForTest(t, dir, "shop")
+	cf := readCacheFileForTest(t, dir, "demo", "shop")
 	var foundSample bool
 	for _, tbl := range cf.Tables {
 		for _, c := range tbl.Columns {
@@ -726,7 +815,7 @@ func TestNewMetaCacheSamplingDisabled(t *testing.T) {
 		fakeMetaProvider: &fakeMetaProvider{tables: tables},
 	}
 
-	_, err := NewMetaCache(provider, dir, "shop")
+	_, err := NewMetaCache(provider, dir, "demo", "shop")
 	if err != nil {
 		t.Fatalf("NewMetaCache: %v", err)
 	}
@@ -736,7 +825,7 @@ func TestNewMetaCacheSamplingDisabled(t *testing.T) {
 	}
 
 	// 缓存文件中不应包含 SampleValues。
-	cf := readCacheFileForTest(t, dir, "shop")
+	cf := readCacheFileForTest(t, dir, "demo", "shop")
 	for _, tbl := range cf.Tables {
 		for _, c := range tbl.Columns {
 			if len(c.SampleValues) > 0 {
@@ -753,7 +842,7 @@ func TestNewMetaCacheWithEnricher(t *testing.T) {
 	provider := &fakeMetaProvider{tables: tables}
 	enricher := &fakeTableEnricher{}
 
-	cache, err := NewMetaCache(provider, dir, "shop", WithTableEnricher(enricher))
+	cache, err := NewMetaCache(provider, dir, "demo", "shop", WithTableEnricher(enricher))
 	if err != nil {
 		t.Fatalf("NewMetaCache: %v", err)
 	}
@@ -774,7 +863,7 @@ func TestNewMetaCacheWithEnricher(t *testing.T) {
 	}
 
 	// 缓存文件中应包含描述。
-	cf := readCacheFileForTest(t, dir, "shop")
+	cf := readCacheFileForTest(t, dir, "demo", "shop")
 	for _, tbl := range cf.Tables {
 		if tbl.Description == "" {
 			t.Errorf("cache file table %q description should not be empty", tbl.Name)
@@ -790,7 +879,7 @@ func TestNewMetaCacheEnricherCacheHit(t *testing.T) {
 
 	// 第一次运行：生成描述并写入缓存文件。
 	enricher1 := &fakeTableEnricher{}
-	if _, err := NewMetaCache(provider, dir, "shop", WithTableEnricher(enricher1)); err != nil {
+	if _, err := NewMetaCache(provider, dir, "demo", "shop", WithTableEnricher(enricher1)); err != nil {
 		t.Fatalf("first NewMetaCache: %v", err)
 	}
 	if enricher1.calls != 1 {
@@ -800,7 +889,7 @@ func TestNewMetaCacheEnricherCacheHit(t *testing.T) {
 	// 第二次运行：缓存命中，使用新的 enricher 验证未被调用。
 	enricher2 := &fakeTableEnricher{}
 	provider2 := &fakeMetaProvider{tables: tables}
-	cache, err := NewMetaCache(provider2, dir, "shop", WithTableEnricher(enricher2))
+	cache, err := NewMetaCache(provider2, dir, "demo", "shop", WithTableEnricher(enricher2))
 	if err != nil {
 		t.Fatalf("second NewMetaCache: %v", err)
 	}
@@ -832,7 +921,7 @@ func TestNewMetaCacheEnricherFailure(t *testing.T) {
 	provider := &fakeMetaProvider{tables: tables}
 	enricher := &fakeTableEnricher{err: errors.New("LLM unavailable")}
 
-	cache, err := NewMetaCache(provider, dir, "shop", WithTableEnricher(enricher))
+	cache, err := NewMetaCache(provider, dir, "demo", "shop", WithTableEnricher(enricher))
 	if err != nil {
 		t.Fatalf("NewMetaCache should succeed even when enricher fails: %v", err)
 	}
@@ -862,9 +951,9 @@ func TestNewMetaCacheEnricher补全描述OnCacheHit(t *testing.T) {
 	dir := t.TempDir()
 	tables := sampleTables()
 	// 预写一份不带描述的缓存文件（模拟旧缓存或 enricher 首次失败的场景）。
-	writeCacheFileForTest(t, dir, "shop", tables, computeHash(tables))
+	writeCacheFileForTest(t, dir, "demo", "shop", tables, computeHash(tables))
 	// 确认写入时 description 为空。
-	cfBefore := readCacheFileForTest(t, dir, "shop")
+	cfBefore := readCacheFileForTest(t, dir, "demo", "shop")
 	for _, tbl := range cfBefore.Tables {
 		if tbl.Description != "" {
 			t.Fatalf("precondition: table %q should have empty description before test, got %q", tbl.Name, tbl.Description)
@@ -873,7 +962,7 @@ func TestNewMetaCacheEnricher补全描述OnCacheHit(t *testing.T) {
 
 	provider := &fakeMetaProvider{tables: tables}
 	enricher := &fakeTableEnricher{skipExisting: true}
-	cache, err := NewMetaCache(provider, dir, "shop", WithTableEnricher(enricher))
+	cache, err := NewMetaCache(provider, dir, "demo", "shop", WithTableEnricher(enricher))
 	if err != nil {
 		t.Fatalf("NewMetaCache: %v", err)
 	}
@@ -898,7 +987,7 @@ func TestNewMetaCacheEnricher补全描述OnCacheHit(t *testing.T) {
 	}
 
 	// 缓存文件也应被更新为包含描述。
-	cfAfter := readCacheFileForTest(t, dir, "shop")
+	cfAfter := readCacheFileForTest(t, dir, "demo", "shop")
 	for _, tbl := range cfAfter.Tables {
 		if tbl.Description == "" {
 			t.Errorf("cache file table %q description should be written back after enrich", tbl.Name)
@@ -918,11 +1007,11 @@ func TestNewMetaCacheEnricher全部已有描述时跳过(t *testing.T) {
 	for _, tbl := range tables {
 		tbl.Description = "existing description for " + tbl.Name
 	}
-	writeCacheFileForTest(t, dir, "shop", tables, computeHash(tables))
+	writeCacheFileForTest(t, dir, "demo", "shop", tables, computeHash(tables))
 
 	provider := &fakeMetaProvider{tables: tables}
 	enricher := &fakeTableEnricher{skipExisting: true}
-	if _, err := NewMetaCache(provider, dir, "shop", WithTableEnricher(enricher)); err != nil {
+	if _, err := NewMetaCache(provider, dir, "demo", "shop", WithTableEnricher(enricher)); err != nil {
 		t.Fatalf("NewMetaCache: %v", err)
 	}
 	// 缓存命中且全部有描述：不应调用 enricher。

@@ -49,6 +49,19 @@ func (f *fakeExecutor) Query(_ context.Context, sql string) (*datasource.QueryRe
 	return f.result, f.err
 }
 
+// sq 构造携带目标数据源的单条 ScriptQuery，减少测试样板。
+func sq(source, sql string) ScriptQuery {
+	return ScriptQuery{DataSource: source, SQL: sql}
+}
+
+// testRegistry 构造注册了单一数据源（name）的注册表，Executor 挂载到该源名下。
+// 节点仅使用 Exec 路由，Meta 置 nil 即可。
+func testRegistry(name string, exec datasource.Executor) *datasource.Registry {
+	r := datasource.NewRegistry()
+	_ = r.Add(&datasource.Source{Name: name, Type: config.TypeMySQL, Exec: exec})
+	return r
+}
+
 // testConfig 构造节点单元测试使用的极简配置（重试次数可指定）。
 func testConfig(maxAttempts int) *config.Config {
 	return &config.Config{
@@ -67,6 +80,7 @@ func testConfig(maxAttempts int) *config.Config {
 func sampleTables() []*datasource.TableMeta {
 	return []*datasource.TableMeta{
 		{
+			Source:  "demo",
 			Schema:  "nl2chart_demo",
 			Name:    "sales",
 			Comment: "销售明细表",
@@ -149,6 +163,6 @@ func (f *fakeMetaCache) Refresh(_ context.Context) error {
 // 供按需加载模式的节点测试使用。
 func sampleManifests() []*datasource.TableManifest {
 	return []*datasource.TableManifest{
-		{Schema: "nl2chart_demo", Name: "sales", Comment: "销售明细表", ColumnCount: 2, ColumnKeywords: []string{"区域", "销售额"}},
+		{Source: "demo", Schema: "nl2chart_demo", Name: "sales", Comment: "销售明细表", ColumnCount: 2, ColumnKeywords: []string{"区域", "销售额"}},
 	}
 }

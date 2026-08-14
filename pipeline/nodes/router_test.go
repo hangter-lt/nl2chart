@@ -296,7 +296,7 @@ func TestRouterNodeNoCandidateTablesFullManifest(t *testing.T) {
 	if _, err := n.Invoke(context.Background(), &State{NL: "统计销售额"}); err != nil {
 		t.Fatalf("Invoke: %v", err)
 	}
-	if !strings.Contains(seenSystem, "TABLE nl2chart_demo.sales -- 销售明细表 (2 columns, keywords: 区域,销售额)") {
+	if !strings.Contains(seenSystem, "TABLE demo.nl2chart_demo.sales -- 销售明细表 (2 columns, keywords: 区域,销售额)") {
 		t.Errorf("system message should contain full manifest, got:\n%s", seenSystem)
 	}
 }
@@ -407,7 +407,7 @@ func TestStateJSONRoundTrip(t *testing.T) {
 		History:         []QA{{Question: "q", Answer: "a"}},
 		Clear:           true,
 		CandidateTables: []string{"sales", "orders"},
-		SQL:             "SELECT * FROM sales",
+		SQL:             ScriptQuery{DataSource: "demo", SQL: "SELECT * FROM sales"},
 		Reason:          "router reason",
 		SqlAttempts:     1,
 		Mode:            ModePython,

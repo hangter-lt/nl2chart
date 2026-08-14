@@ -67,7 +67,7 @@ func scriptedModel() *fakeChatModel {
 				}
 				return `{"clear": false, "questions": ["请提供统计的时间范围（如近6个月、2024全年）"], "candidate_tables": ["sales"]}`
 			case strings.Contains(sys.String(), "SQL 专家"):
-				return `{"sql": "` + fakeSQL + `", "reason": "按区域与产品汇总近6个月销售额"}`
+				return `{"data_source": "injected", "sql": "` + fakeSQL + `", "reason": "按区域与产品汇总近6个月销售额"}`
 			case strings.Contains(sys.String(), "数据可视化专家"):
 				return fakeOptionJSON
 			}
@@ -483,13 +483,13 @@ func (m *recordingChatModel) Generate(_ context.Context, msgs []*schema.Message,
 	case "clarify":
 		return &schema.Message{Role: schema.Assistant, Content: `{"clear": true, "questions": [], "candidate_tables": ["sales"]}`}, nil
 	case "nl2sql":
-		return &schema.Message{Role: schema.Assistant, Content: `{"sql": "` + fakeSQL + `", "reason": "r"}`}, nil
+		return &schema.Message{Role: schema.Assistant, Content: `{"data_source": "injected", "sql": "` + fakeSQL + `", "reason": "r"}`}, nil
 	case "option_gen":
 		return &schema.Message{Role: schema.Assistant, Content: fakeOptionJSON}, nil
 	case "router":
 		return &schema.Message{Role: schema.Assistant, Content: `{"mode": "sql", "reason": "simple"}`}, nil
 	case "gen_queries":
-		return &schema.Message{Role: schema.Assistant, Content: `{"queries":["SELECT 1"], "reason": "r"}`}, nil
+		return &schema.Message{Role: schema.Assistant, Content: `{"queries":[{"data_source":"injected","sql":"SELECT 1"}], "reason": "r"}`}, nil
 	case "gen_analysis":
 		return &schema.Message{Role: schema.Assistant, Content: `{"script": "import json\nprint('x')", "reason": "r"}`}, nil
 	}
@@ -557,7 +557,7 @@ func TestIntegrationClarificationRoundCorrectness(t *testing.T) {
 		case "router":
 			return `{"mode": "sql", "reason": "normal"}`
 		case "nl2sql":
-			return `{"sql": "` + fakeSQL + `", "reason": "r"}`
+			return `{"data_source": "injected", "sql": "` + fakeSQL + `", "reason": "r"}`
 		case "option_gen":
 			return fakeOptionJSON
 		}
@@ -604,7 +604,7 @@ func TestIntegrationMultiTurnHistoryAppearsInAllPrompts(t *testing.T) {
 		case "router":
 			return `{"mode": "sql", "reason": "agg is simple"}`
 		case "nl2sql":
-			return `{"sql": "` + fakeSQL + `", "reason": "r"}`
+			return `{"data_source": "injected", "sql": "` + fakeSQL + `", "reason": "r"}`
 		case "option_gen":
 			return fakeOptionJSON
 		}
@@ -714,7 +714,7 @@ func TestIntegrationSQLBranchExecuteErrorWrapped(t *testing.T) {
 		case "router":
 			return `{"mode": "sql", "reason": "normal"}`
 		case "nl2sql":
-			return `{"sql": "` + fakeSQL + `", "reason": "r"}`
+			return `{"data_source": "injected", "sql": "` + fakeSQL + `", "reason": "r"}`
 		}
 		return ""
 	})
@@ -754,7 +754,7 @@ func TestIntegrationOptionGenRetryExhaustedBehavior(t *testing.T) {
 		case "router":
 			return `{"mode": "sql", "reason": "normal"}`
 		case "nl2sql":
-			return `{"sql": "` + fakeSQL + `", "reason": "r"}`
+			return `{"data_source": "injected", "sql": "` + fakeSQL + `", "reason": "r"}`
 		case "option_gen":
 			calls++
 			// 故意缺 title/xAxis/yAxis/series，Validate 必然失败
@@ -825,7 +825,7 @@ func TestIntegrationSQLBranchCandidateTablesPropagated(t *testing.T) {
 		case "router":
 			return `{"mode": "sql", "reason": "agg"}`
 		case "nl2sql":
-			return `{"sql": "` + fakeSQL + `", "reason": "按区域分组"}`
+			return `{"data_source": "injected", "sql": "` + fakeSQL + `", "reason": "按区域分组"}`
 		case "option_gen":
 			return fakeOptionJSON
 		}
@@ -921,17 +921,21 @@ func TestIntegrationPythonBranchScriptFieldsPropagated(t *testing.T) {
 	}
 	// fetch_data 应将 fake 数据源结果序列化后注入沙箱。
 	type expectedQueryData struct {
-		Name    string   `json:"name"`
-		Columns []string `json:"columns"`
-		Rows    [][]any  `json:"rows"`
-		Types   []string `json:"types"`
+		Name       string   `json:"name"`
+		Source     string   `json:"source"`
+		Columns    []string `json:"columns"`
+		Rows       [][]any  `json:"rows"`
+		Types      []string `json:"types"`
+		TotalCount int64    `json:"total_count"`
 	}
 	expectedData, err := json.Marshal(map[string][]expectedQueryData{
 		"queries": {{
-			Name:    "q0",
-			Columns: ds.result.Columns,
-			Rows:    ds.result.Rows,
-			Types:   []string{"string", "string", "number"},
+			Name:       "q0",
+			Source:     "injected",
+			Columns:    ds.result.Columns,
+			Rows:       ds.result.Rows,
+			Types:      []string{"string", "string", "number"},
+			TotalCount: ds.result.TotalCount,
 		}},
 	})
 	if err != nil {

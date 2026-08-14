@@ -44,7 +44,7 @@ func TestNl2SqlNodeSuccess(t *testing.T) {
 	mc := &fakeMetaCache{tables: sampleTables()}
 	n, err := NewNl2Sql(context.Background(), testConfig(0), mc, &fakeChatModel{
 		script: func(_ []*schema.Message) string {
-			return `{"sql": "SELECT region, SUM(amount) FROM sales GROUP BY region", "reason": "按区域汇总销售额"}`
+			return `{"data_source": "demo", "sql": "SELECT region, SUM(amount) FROM sales GROUP BY region", "reason": "按区域汇总销售额"}`
 		},
 	})
 	if err != nil {
@@ -55,8 +55,8 @@ func TestNl2SqlNodeSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Invoke: %v", err)
 	}
-	if !strings.Contains(st.SQL, "SELECT region") {
-		t.Errorf("SQL = %q, want SELECT on region", st.SQL)
+	if !strings.Contains(st.SQL.SQL, "SELECT region") {
+		t.Errorf("SQL = %q, want SELECT on region", st.SQL.SQL)
 	}
 	if st.Reason != "按区域汇总销售额" {
 		t.Errorf("Reason = %q", st.Reason)
@@ -75,9 +75,9 @@ func TestNl2SqlNodeRetryThenSuccess(t *testing.T) {
 			calls++
 			if calls == 1 {
 				// 首次输出非法写入语句，触发重试
-				return `{"sql": "DELETE FROM sales", "reason": "x"}`
+				return `{"data_source": "demo", "sql": "DELETE FROM sales", "reason": "x"}`
 			}
-			return `{"sql": "SELECT * FROM sales", "reason": "ok"}`
+			return `{"data_source": "demo", "sql": "SELECT * FROM sales", "reason": "ok"}`
 		},
 	})
 	if err != nil {
@@ -91,8 +91,8 @@ func TestNl2SqlNodeRetryThenSuccess(t *testing.T) {
 	if st.SqlAttempts != 2 {
 		t.Errorf("SqlAttempts = %d, want 2", st.SqlAttempts)
 	}
-	if st.SQL != "SELECT * FROM sales" {
-		t.Errorf("SQL = %q", st.SQL)
+	if st.SQL.SQL != "SELECT * FROM sales" {
+		t.Errorf("SQL = %q", st.SQL.SQL)
 	}
 }
 
@@ -101,7 +101,7 @@ func TestNl2SqlNodeInvalidSQL(t *testing.T) {
 	mc := &fakeMetaCache{tables: sampleTables()}
 	n, err := NewNl2Sql(context.Background(), testConfig(0), mc, &fakeChatModel{
 		script: func(_ []*schema.Message) string {
-			return `{"sql": "DROP TABLE sales", "reason": "x"}`
+			return `{"data_source": "demo", "sql": "DROP TABLE sales", "reason": "x"}`
 		},
 	})
 	if err != nil {
@@ -117,8 +117,8 @@ func TestNl2SqlNodeInvalidSQL(t *testing.T) {
 func TestNl2SqlNodeEmptyFields(t *testing.T) {
 	mc := &fakeMetaCache{tables: sampleTables()}
 	for _, out := range []string{
-		`{"sql": "", "reason": "x"}`,
-		`{"sql": "SELECT 1", "reason": ""}`,
+		`{"data_source": "demo", "sql": "", "reason": "x"}`,
+		`{"data_source": "demo", "sql": "SELECT 1", "reason": ""}`,
 	} {
 		n, err := NewNl2Sql(context.Background(), testConfig(0), mc, &fakeChatModel{
 			script: func(_ []*schema.Message) string { return out },
@@ -165,7 +165,7 @@ func TestNl2SqlNodeInvalidInput(t *testing.T) {
 	mc := &fakeMetaCache{tables: sampleTables()}
 	n, err := NewNl2Sql(context.Background(), testConfig(0), mc, &fakeChatModel{
 		script: func(_ []*schema.Message) string {
-			return `{"sql": "SELECT 1", "reason": "x"}`
+			return `{"data_source": "demo", "sql": "SELECT 1", "reason": "x"}`
 		},
 	})
 	if err != nil {
@@ -200,7 +200,7 @@ func TestNl2SqlNodeCandidateTablesMode(t *testing.T) {
 			if len(msgs) > 0 {
 				seenSchema = msgs[0].Content
 			}
-			return `{"sql": "SELECT amount FROM sales", "reason": "ok"}`
+			return `{"data_source": "demo", "sql": "SELECT amount FROM sales", "reason": "ok"}`
 		},
 	})
 	if err != nil {
@@ -223,8 +223,8 @@ func TestNl2SqlNodeCandidateTablesMode(t *testing.T) {
 	if strings.Contains(seenSchema, "TABLE db.orders") {
 		t.Errorf("schema should not contain orders table (not a candidate), got:\n%s", seenSchema)
 	}
-	if !strings.Contains(st.SQL, "SELECT amount") {
-		t.Errorf("SQL = %q", st.SQL)
+	if !strings.Contains(st.SQL.SQL, "SELECT amount") {
+		t.Errorf("SQL = %q", st.SQL.SQL)
 	}
 }
 
@@ -233,7 +233,7 @@ func TestNl2SqlNodeCandidateEmptyFallback(t *testing.T) {
 	mc := &fakeMetaCache{tables: sampleTables()}
 	n, err := NewNl2Sql(context.Background(), testConfig(0), mc, &fakeChatModel{
 		script: func(_ []*schema.Message) string {
-			return `{"sql": "SELECT * FROM sales", "reason": "ok"}`
+			return `{"data_source": "demo", "sql": "SELECT * FROM sales", "reason": "ok"}`
 		},
 	})
 	if err != nil {
@@ -250,8 +250,8 @@ func TestNl2SqlNodeCandidateEmptyFallback(t *testing.T) {
 	if mc.tablesByNamesCalls != 0 {
 		t.Errorf("GetTablesByNames calls = %d, want 0", mc.tablesByNamesCalls)
 	}
-	if !strings.Contains(st.SQL, "SELECT * FROM sales") {
-		t.Errorf("SQL = %q", st.SQL)
+	if !strings.Contains(st.SQL.SQL, "SELECT * FROM sales") {
+		t.Errorf("SQL = %q", st.SQL.SQL)
 	}
 }
 
@@ -268,10 +268,10 @@ func TestNl2SqlNodeFallbackOnNonCandidateTable(t *testing.T) {
 			calls++
 			if calls == 1 {
 				// 首次生成引用候选集外的 orders 表，触发回退。
-				return `{"sql": "SELECT * FROM orders", "reason": "orders table"}`
+				return `{"data_source": "demo", "sql": "SELECT * FROM orders", "reason": "orders table"}`
 			}
 			// 回退后生成引用 sales 表的有效 SQL。
-			return `{"sql": "SELECT amount FROM sales", "reason": "sales table"}`
+			return `{"data_source": "demo", "sql": "SELECT amount FROM sales", "reason": "sales table"}`
 		},
 	})
 	if err != nil {
@@ -289,8 +289,8 @@ func TestNl2SqlNodeFallbackOnNonCandidateTable(t *testing.T) {
 	if mc.allTablesCalls != 1 {
 		t.Errorf("GetAllTables calls = %d, want 1 (fallback)", mc.allTablesCalls)
 	}
-	if !strings.Contains(st.SQL, "SELECT amount FROM sales") {
-		t.Errorf("SQL = %q, want fallback result", st.SQL)
+	if !strings.Contains(st.SQL.SQL, "SELECT amount FROM sales") {
+		t.Errorf("SQL = %q, want fallback result", st.SQL.SQL)
 	}
 	if st.SqlAttempts != 2 {
 		t.Errorf("SqlAttempts = %d, want 2", st.SqlAttempts)
@@ -310,10 +310,10 @@ func TestNl2SqlNodeFallbackStillFails(t *testing.T) {
 			calls++
 			if calls == 1 {
 				// 首次引用候选集外的表，触发回退。
-				return `{"sql": "SELECT * FROM orders", "reason": "x"}`
+				return `{"data_source": "demo", "sql": "SELECT * FROM orders", "reason": "x"}`
 			}
 			// 回退后生成非法 SQL（DROP），应返回错误。
-			return `{"sql": "DROP TABLE sales", "reason": "x"}`
+			return `{"data_source": "demo", "sql": "DROP TABLE sales", "reason": "x"}`
 		},
 	})
 	if err != nil {

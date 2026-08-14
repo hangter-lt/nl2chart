@@ -225,10 +225,10 @@ func (n *GenAnalysisNode) Invoke(ctx context.Context, st *State) (*State, error)
 }
 
 // formatQueriesForPrompt 把 SQL 查询列表格式化为提示文本中的编号列表。
-func formatQueriesForPrompt(queries []string) string {
+func formatQueriesForPrompt(queries []ScriptQuery) string {
 	var b strings.Builder
 	for i, q := range queries {
-		fmt.Fprintf(&b, "%d. %s\n", i+1, q)
+		fmt.Fprintf(&b, "%d. [%s] %s\n", i+1, q.DataSource, q.SQL)
 	}
 	return b.String()
 }
