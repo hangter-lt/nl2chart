@@ -215,6 +215,48 @@
   border-top-right-radius: 4px;
 }
 
+/* Markdown 内容（assistant 气泡内）：
+   .bubble 的 pre-wrap 与 markdown 块级输出冲突，这里还原为 normal */
+.bubble .md { white-space: normal; line-height: 1.65; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p { margin: 0.45em 0; }
+.md ul, .md ol { margin: 0.45em 0; padding-left: 1.5em; }
+.md li { margin: 0.2em 0; }
+.md li::marker { color: var(--text-dim); }
+.md h1, .md h2, .md h3, .md h4 { margin: 0.9em 0 0.45em; font-weight: 600; line-height: 1.35; }
+.md h1 { font-size: 1.28em; }
+.md h2 { font-size: 1.16em; }
+.md h3 { font-size: 1.06em; }
+.md h4 { font-size: 1em; }
+.md code {
+  background: var(--surface-2);
+  padding: 0.15em 0.4em;
+  border-radius: 4px;
+  font-size: 0.9em;
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+.md pre {
+  background: var(--surface-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  overflow-x: auto;
+  margin: 0.5em 0;
+}
+.md pre code { background: none; padding: 0; font-size: 0.88em; }
+.md blockquote {
+  border-left: 3px solid var(--border);
+  margin: 0.5em 0;
+  padding: 0.1em 0.9em;
+  color: var(--text-dim);
+}
+.md a { color: var(--brand-deep); text-decoration: underline; }
+.md hr { border: none; border-top: 1px solid var(--border); margin: 0.9em 0; }
+.md table { border-collapse: collapse; margin: 0.6em 0; width: 100%; font-size: var(--text-sm); }
+.md th, .md td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
+.md th { background: var(--surface-2); font-weight: 600; white-space: nowrap; }
+.md tr:nth-child(even) td { background: oklch(98% 0.003 250); }
+
 /* 流式光标：文本生成中的视觉反馈 */
 .stream-cursor {
   display: inline-block;
@@ -280,11 +322,10 @@ table.data tbody tr:hover { background: oklch(97% 0.008 250); }
   color: var(--text-dim);
 }
 
-/* 原始数据（raw）折叠展示 */
-.raw-block { border-top: 1px solid var(--border); }
+/* 原始数据（raw/表格）折叠展示 */
 .raw-block summary {
   cursor: pointer;
-  padding: 8px var(--space-4);
+  padding: 8px var(--space-4) 4px;
   font-size: var(--text-xs);
   color: var(--text-dim);
   user-select: none;

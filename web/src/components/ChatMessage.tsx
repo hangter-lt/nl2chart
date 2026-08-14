@@ -1,4 +1,6 @@
 import type { ChatMsg } from '../types';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import ChartView from './ChartView';
 import TableView from './TableView';
 import ClarifyView from './ClarifyView';
@@ -23,7 +25,14 @@ function renderItem(m: ChatMsg, streaming: boolean) {
     return <ChartView key={m.id} option={m.payload?.option ?? m.payload} />;
   }
   if (m.kind === 'table') {
-    return <TableView key={m.id} table={m.payload?.table ?? m.payload} />;
+    // 表格折叠为"原始数据"：markdown 文本内的表格为主展示，结构化结果
+    // 收进折叠块避免重复渲染；展开显示渲染前的原始 JSON 结构
+    return (
+      <details className="raw-block" key={m.id}>
+        <summary>原始数据（表格）</summary>
+        <pre>{JSON.stringify(m.payload?.table ?? m.payload, null, 2)}</pre>
+      </details>
+    );
   }
   if (m.kind === 'clarification') {
     return <ClarifyView key={m.id} questions={m.payload?.questions ?? m.payload} />;
@@ -37,11 +46,20 @@ function renderItem(m: ChatMsg, streaming: boolean) {
       </details>
     );
   }
-  // 普通文本气泡（可能带流式光标）
+  // 普通文本气泡（可能带流式光标）：assistant 渲染 Markdown，user 保持纯文本
   return (
     <div className="bubble" key={m.id}>
-      {m.content}
-      {streaming && m.id === STREAM_ID && <span className="stream-cursor" aria-hidden="true" />}
+      {m.role === 'assistant' ? (
+        <div className="md">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>
+          {streaming && m.id === STREAM_ID && <span className="stream-cursor" aria-hidden="true" />}
+        </div>
+      ) : (
+        <>
+          {m.content}
+          {streaming && m.id === STREAM_ID && <span className="stream-cursor" aria-hidden="true" />}
+        </>
+      )}
     </div>
   );
 }
