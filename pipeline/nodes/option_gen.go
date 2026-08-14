@@ -16,11 +16,21 @@ import (
 	"nl2chart/config"
 )
 
-// optionGenSystemPrompt 是图表生成节点的系统提示，要求 LLM 输出包含
-// type/title/xAxis/yAxis/series 的 ECharts option JSON。
-const optionGenSystemPrompt = `你是数据可视化专家。请根据给定的查询结果，针对用户请求生成最能体现数据特征的 ECharts option JSON。
+// optionGenSystemPrompt 是图表生成节点的系统提示，要求 LLM 判断数据是否
+// 适合可视化并输出 {"display", "option"} 形式的 JSON：display=chart 时携带
+// 完整 ECharts option，display=table/raw 时无需 option。
+const optionGenSystemPrompt = `你是数据可视化专家。请根据给定的查询结果与用户请求，判断数据是否适合可视化，并输出相应的呈现内容。
 
-JSON 对象必须包含以下必填字段：
+输出一个 JSON 对象，包含两个字段：
+- "display"：取值为 "chart"、"table" 或 "raw" 之一
+- "option"：仅当 display="chart" 时必须提供，为 ECharts option JSON 对象
+
+"display" 判断规则：
+- 数据有趋势、对比、占比、分布等可视化价值，或用户明确要求图表（画图/图表/柱状图等）→ "chart"
+- 数据是明细、枚举类列表（如订单明细、配置项），无可视化价值且用户未要求图表 → "table"
+- 结果是单个数值或极简键值对（如总额、平均、相关系数）→ "raw"
+
+当 display="chart" 时，option 必须包含以下必填字段：
 - "type"：取值为 "bar"、"line"、"pie"、"scatter"、"funnel"、"radar"、"area" 之一
 - "title"：对象，形如 {"text": "图表标题"}；请根据用户请求提炼简洁的标题
 - "series"：非空的序列对象数组，每个对象需包含 "name"、"type" 与 "data"
@@ -31,8 +41,24 @@ bar/line/scatter/area 还需包含：
 
 pie/funnel/radar 无需坐标轴，可省略 xAxis/yAxis。请根据数据形态与用户请求选择合适的图表类型。只输出 JSON 对象本身，不要使用 markdown 代码块，不要附带任何解释。`
 
+// OptionGenResult 是图表生成节点的联合输出：Display 标明呈现形式
+// （chart/table/raw），Option 仅当 Display=chart 时非空。
+type OptionGenResult struct {
+	// Display 呈现形式：chart/table/raw。
+	Display string
+	// Option ECharts 图表配置，仅 Display=chart 时非空。
+	Option *chart.EChartsOption
+}
+
+// optionGenResult 是 OptionGen 节点要求 LLM 返回的结构化输出。
+type optionGenResult struct {
+	Display string          `json:"display"`
+	Option  *chart.EChartsOption `json:"option,omitempty"`
+}
+
 // OptionGenNode 是图表配置生成节点：根据用户请求与查询结果，让 LLM
-// 生成可直接渲染的 ECharts option。
+// 判断数据是否适合可视化；适合时生成可直接渲染的 ECharts option，
+// 不适合时降级为表格或直接结果呈现形式。
 type OptionGenNode struct {
 	cm  model.BaseChatModel
 	cfg *config.Config
@@ -47,22 +73,23 @@ func NewOptionGen(ctx context.Context, cfg *config.Config, chatModel ...model.Ba
 	return &OptionGenNode{cm: cm, cfg: cfg}, nil
 }
 
-// Invoke 生成图表配置：让 LLM 基于用户请求与查询结果输出结构化 JSON
-// （ECharts option），并用 withRetry 包住整个过程，失败时把上一次错误
-// 追加进消息引导模型重新生成；生成的 option 会经过 Validate 校验。
-func (n *OptionGenNode) Invoke(ctx context.Context, st *State) (*chart.EChartsOption, error) {
+// Invoke 判断数据是否适合可视化并生成呈现内容：让 LLM 基于用户请求与查询
+// 结果输出结构化 JSON（display + 可选 option），并用 withRetry 包住整个过程，
+// 失败时把上一次错误追加进消息引导模型重新生成；display=chart 时 option
+// 会经过 Validate 校验，用户显式要求图表时禁止降级为 table/raw。
+func (n *OptionGenNode) Invoke(ctx context.Context, st *State) (*OptionGenResult, error) {
 	if st == nil || strings.TrimSpace(st.NL) == "" {
 		return nil, errors.New("option_gen: query.nl is empty")
 	}
 
 	messages := buildOptionGenMessages(st)
 
-	opt, _, err := withRetry(ctx, n.cfg.Retry.MaxAttempts, time.Duration(n.cfg.Retry.InitialBackoff), func(ctx context.Context, lastErr error) (*chart.EChartsOption, error) {
+	res, _, err := withRetry(ctx, n.cfg.Retry.MaxAttempts, time.Duration(n.cfg.Retry.InitialBackoff), func(ctx context.Context, lastErr error) (*OptionGenResult, error) {
 		msgs := messages
 		// 重试时把上次被拒的原因作为补充消息告知模型，引导其修正输出。
 		if lastErr != nil {
 			msgs = append(append([]*schema.Message{}, messages...), schema.UserMessage(fmt.Sprintf(
-				"上一次生成的 option 被拒绝：%v。请只输出一个合法的 ECharts option JSON；必须包含 type/title/series 字段，bar/line/scatter/area 需包含 xAxis/yAxis，pie/funnel/radar 可省略坐标轴。", lastErr)))
+				"上一次的输出被拒绝：%v。请只输出一个合法的 JSON 对象 {\"display\": \"chart\" 或 \"table\" 或 \"raw\", \"option\": {...}}。display=chart 时 option 必须包含 type/title/series 字段，bar/line/scatter/area 需包含 xAxis/yAxis，pie/funnel/radar 可省略坐标轴。", lastErr)))
 		}
 
 		logLLM("option_gen", "request",
@@ -79,29 +106,64 @@ func (n *OptionGenNode) Invoke(ctx context.Context, st *State) (*chart.EChartsOp
 			return nil, fmt.Errorf("option_gen: generate: %w", err)
 		}
 
-		// 解析模型输出为 option，并要求包含 type/title/xAxis/yAxis/series
-		// 等必填字段；不满足则作为本次尝试失败触发重试。
-		var opt chart.EChartsOption
-		if err := json.Unmarshal([]byte(extractJSON(msg.Content)), &opt); err != nil {
+		// 解析模型输出为 display + option 结构。display 缺失时兼容旧版纯
+		// option JSON：把整体解析为 ECharts option，呈现形式回退默认 chart。
+		var out optionGenResult
+		if err := json.Unmarshal([]byte(extractJSON(msg.Content)), &out); err != nil {
 			logLLM("option_gen", "response_invalid", slog.String("raw", msg.Content), slog.String("error", err.Error()))
 			return nil, fmt.Errorf("option_gen: parse model output as JSON: %w", err)
 		}
-		if err := opt.Validate(); err != nil {
-			logLLM("option_gen", "response_invalid", slog.String("raw", msg.Content), slog.String("error", err.Error()))
-			return nil, fmt.Errorf("option_gen: generated option is invalid: %w", err)
+		out.Display = strings.ToLower(strings.TrimSpace(out.Display))
+		switch {
+		case out.Display == PresentChart || out.Display == PresentTable || out.Display == PresentRaw:
+			// 模型显式给出 display，按该形式处理。
+		case out.Option != nil:
+			// display 缺失但已给出 option 字段：按 chart 处理。
+			out.Display = PresentChart
+		default:
+			// display 缺失且无 option 字段：兼容旧版纯 option JSON 输出。
+			var opt chart.EChartsOption
+			if err := json.Unmarshal([]byte(extractJSON(msg.Content)), &opt); err != nil {
+				logLLM("option_gen", "response_invalid", slog.String("raw", msg.Content), slog.String("error", err.Error()))
+				return nil, fmt.Errorf("option_gen: parse model output as ECharts option: %w", err)
+			}
+			out.Display = PresentChart
+			out.Option = &opt
+		}
+
+		// 用户显式要求图表时禁止降级为 table/raw（硬约束），本次尝试视为失败
+		// 触发重试，引导模型重新生成图表。
+		if explicitPresent(st.NL) == PresentChart && out.Display != PresentChart {
+			logLLM("option_gen", "response_invalid",
+				slog.String("raw", msg.Content),
+				slog.String("error", "user explicitly requires a chart but display is "+out.Display),
+			)
+			return nil, fmt.Errorf("option_gen: user explicitly requires a chart, display must be chart, got %q", out.Display)
+		}
+
+		// display=chart 时要求 option 存在且通过合法性校验。
+		if out.Display == PresentChart {
+			if out.Option == nil {
+				logLLM("option_gen", "response_invalid", slog.String("raw", msg.Content), slog.String("error", "display=chart but option missing"))
+				return nil, fmt.Errorf("option_gen: display=chart but option is missing")
+			}
+			if err := out.Option.Validate(); err != nil {
+				logLLM("option_gen", "response_invalid", slog.String("raw", msg.Content), slog.String("error", err.Error()))
+				return nil, fmt.Errorf("option_gen: generated option is invalid: %w", err)
+			}
 		}
 
 		logLLM("option_gen", "response",
 			slog.String("raw", msg.Content),
-			slog.String("type", fmt.Sprintf("%v", opt["type"])),
+			slog.String("display", out.Display),
 		)
-		return &opt, nil
+		return &OptionGenResult{Display: out.Display, Option: out.Option}, nil
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	return opt, nil
+	return res, nil
 }
 
 // buildOptionGenMessages 组装图表生成节点发送给 LLM 的消息：系统提示、

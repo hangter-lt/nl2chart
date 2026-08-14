@@ -10,10 +10,11 @@
 ## 零、灵机一现（人工维护）
 
 - [ ] 1. 根据已知表给统计建议,等前端完成后
-- [ ] 2. 支持输出表格
+- [x] 2. 支持输出表格（已由"数据直接展示"方案实现，见下方 H 项）
 - [ ] 3. SQL防超时，防内容过多
 - [ ] 4. 防注入
 - [ ] 5. 单条sql走sql模式，多条时及跨库查询走脚本
+- [ ] 6. SQL EXPLAIN 预检
 
 
 ## 一、近期遗留优化（已实施方案的收尾项，改动小、收益明确）
@@ -92,11 +93,12 @@
 - [ ] G-2 默认规格兜底接入 option_gen 校验与重试链路
 - [ ] G-3 默认规格定义（类型/配色/标题/必填项填充）——可与 A-2 坐标轴校验一并设计
 
-### H. B17 非图表类需求直接输出结果（P2）
-- [ ] H-1 clarify 输出扩展 need_chart 标记，识别纯数值问答/列表查询
-- [ ] H-2 PipelineOutput 新增 result kind（直接携带查询结果，跳过 option_gen）
-- [ ] H-3 图拓扑：execute 后按 need_chart 分支
-- [ ] H-4 边界策略（默认图表化可配置、混合需求处理）
+### H. B17 非图表类需求直接输出结果（P2）— 🚫 已废弃（被"数据直接展示"方案取代）
+> 原 B17 规划 clarify 的 need_chart 标记 + result kind 单一路线；需求扩展为**三态输出**（chart/table/raw）+ 用户显式意图最高优先级 + agent 层 Markdown 转述，整体由 [data-display-presentation.md](.trae/documents/data-display-presentation.md) 方案取代（2026-08-14 已实施，build/vet/test 全绿）。以下 H-1~H-4 不再单独实现。
+- [x] H-1 clarify 输出扩展 need_chart 标记，识别纯数值问答/列表查询（纳入新方案：Router 新增 present 维度，LLM 判定 + 强意图词硬覆盖 + 关键词兜底）
+- [x] H-2 PipelineOutput 新增 result kind（直接携带查询结果，跳过 option_gen）（纳入新方案：OutputTable/OutputRaw + TableData/Raw 字段）
+- [x] H-3 图拓扑：execute 后按 need_chart 分支（纳入新方案：execute/sandbox_exec 后按 present 分流到 option_gen/to_table/to_raw）
+- [x] H-4 边界策略（默认图表化可配置、混合需求处理）（纳入新方案：present 缺失/越界默认 chart、显式要图禁止降级、option_gen 数据驱动降级）
 
 ### I. B10 评测体系（P2）
 - [ ] I-1 测试集（问题→期望 SQL/option）建设（现 `docs/sample/test_cases.json` 25 TC，pass_rate=92%，TC-010/TC-024 失败）
@@ -105,10 +107,6 @@
 ### J. B13 业务语义与字段别名增强（P2）
 - [ ] J-1 语义层 / 数据字典 / 向量检索机制设计
 - [ ] J-2 字段别名与口径映射能力实现
-
-### K. B6 PostgreSQL 数据源（P2）
-- [ ] K-1 datasource 新增 pg 实现（pgx）
-- [ ] K-2 information_schema 适配 + EXPLAIN 预检
 
 ### L. B8 图表类型与主题扩展（P2）
 - [ ] L-1 更多图表类型与自定义配色/主题/模板

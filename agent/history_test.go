@@ -700,3 +700,46 @@ func TestAgentMultiTurnNewRequestAfterChart(t *testing.T) {
 		t.Error("expected option_gen (数据可视化专家) branch invoked after new request")
 	}
 }
+
+// TestBuildConversationTableRawSegments 验证 kind=table 与 kind=raw 的产出与
+// kind=option 一样作为段边界：产出后的新用户请求开启新段、不携带旧段澄清
+// 上下文，避免被误判为对上一段澄清的回答。
+func TestBuildConversationTableRawSegments(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"table", `"columns":["region","amount"],"rows":[["华东",128000],["华北",96000]],"total_count":2`},
+		{"raw", `"raw":[{"region":"华东","amount":128000}]`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			msgs := []*schema.Message{
+				schema.SystemMessage("你是 NL2Chart 数据分析助手"),
+				schema.UserMessage("统计华东区销售额"),
+				{
+					Role: schema.Assistant,
+					ToolCalls: []schema.ToolCall{{
+						ID:   "call_1",
+						Type: "function",
+						Function: schema.FunctionCall{
+							Name:      "nl2chart",
+							Arguments: `{"nl":"统计华东区销售额"}`,
+						},
+					}},
+				},
+				{Role: schema.Tool, Content: `{"kind":"` + tc.name + `",` + tc.body + `}`},
+				schema.AssistantMessage("已为你输出结果", nil),
+				schema.UserMessage("统计华南区销售额，近6个月，按区域"),
+			}
+
+			conv := buildConversation(msgs)
+			if conv.firstUser != "统计华南区销售额，近6个月，按区域" {
+				t.Errorf("firstUser = %q, want second-segment request %q", conv.firstUser, "统计华南区销售额，近6个月，按区域")
+			}
+			if len(conv.hist) != 0 {
+				t.Errorf("history length = %d, want 0 for new segment", len(conv.hist))
+			}
+		})
+	}
+}

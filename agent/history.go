@@ -133,7 +133,10 @@ func buildConversation(messages []*schema.Message) conversationInfo {
 				conv.firstUser = content
 			}
 		case schema.Tool:
-			if toolKind(m.Content) == "option" {
+			// 任何产出类结果（图表/表格/直接结果）都视为段边界：重置段上下文，
+			// 避免下一轮新请求被误判为对上一段澄清的回答。
+			switch toolKind(m.Content) {
+			case string(pipeline.OutputOption), string(pipeline.OutputTable), string(pipeline.OutputRaw):
 				conv.firstUser = ""
 				conv.hist = nil
 				pendingQ = ""

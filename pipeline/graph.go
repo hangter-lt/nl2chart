@@ -2,13 +2,15 @@
 //
 // 数据流如下：to_state（把 Query 转为内部 State）→ clarify（意图澄清，
 // 判断请求是否足够清晰）→ 分支（根据 st.Clear 分流）→ 清晰时走
-// router（LLM 判断需求复杂度并写入 st.Mode）→ 再按 mode 分支：
-// sql（简单需求）走 nl2sql（生成 SQL）→ execute（执行查询）→ option_gen
-// （生成 ECharts 配置）→ 输出；python（复杂需求）走 gen_queries（生成
-// 取数 SQL）→ fetch_data（执行 SQL 并将结果聚合为输入数据）→ gen_analysis
-// （生成纯分析 Python 脚本）→ sandbox_exec（沙箱执行，结果归一化为
-// QueryResult）→ option_gen → 输出；不清晰时走 to_clarification，直接返回
-// 澄清问题。
+// router（LLM 判断需求复杂度写入 st.Mode、呈现形式写入 st.Present）→ 再按
+// mode 分支：sql（简单需求）走 nl2sql（生成 SQL）→ execute（执行查询）；
+// python（复杂需求）走 gen_queries（生成取数 SQL）→ fetch_data（执行 SQL
+// 并将结果聚合为输入数据）→ gen_analysis（生成纯分析 Python 脚本）→
+// sandbox_exec（沙箱执行，结果归一化为 QueryResult）。两路取数完成后按
+// st.Present 分流呈现形式：chart 走 option_gen（生成 ECharts 配置，可降级为
+// table/raw）→ 输出；table 走 to_table（确定性组装表格）→ 输出；raw 走
+// to_raw（提取直接结果）→ 输出。不清晰时走 to_clarification，直接返回澄清
+// 问题。
 package pipeline
 
 import (
@@ -202,6 +204,22 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 		return "nl2sql", nil
 	}, map[string]bool{"gen_queries": true, "nl2sql": true})
 
+	// 分流条件三：取数完成后按 st.Present 分流呈现形式——chart 走 option_gen
+	// （LLM 生成图表配置，可降级），table/raw 走确定性组装节点（零 LLM 调用）。
+	// 工厂函数供 execute 与 sandbox_exec 两处挂载同一逻辑的分支。
+	newPresentBranch := func() *compose.GraphBranch {
+		return compose.NewGraphBranch(func(ctx context.Context, st *nodes.State) (string, error) {
+			switch st.Present {
+			case nodes.PresentTable:
+				return "to_table", nil
+			case nodes.PresentRaw:
+				return "to_raw", nil
+			default:
+				return "option_gen", nil
+			}
+		}, map[string]bool{"option_gen": true, "to_table": true, "to_raw": true})
+	}
+
 	// 澄清出口：把 clarify 产出的问题列表包装为澄清类型的输出。
 	toClarification := compose.InvokableLambda(func(ctx context.Context, st *nodes.State) (*PipelineOutput, error) {
 		slog.Info("session clarification",
@@ -311,21 +329,65 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 		return st, nil
 	})
 
-	// option_gen：根据查询结果生成 ECharts 配置，并包装为选项类型的输出。
+	// option_gen：根据查询结果判断呈现形式——适合可视化时生成 ECharts 配置
+	// 并包装为选项输出；不适合时（table/raw）确定性组装对应输出。
 	optionGenLambda := compose.InvokableLambda(func(ctx context.Context, st *nodes.State) (*PipelineOutput, error) {
-		opt, err := optionGen.Invoke(ctx, st)
+		res, err := optionGen.Invoke(ctx, st)
 		if err != nil {
 			return nil, err
 		}
+		switch res.Display {
+		case nodes.PresentTable:
+			slog.Info("session output",
+				slog.String("category", logging.CategorySession),
+				slog.String("node", "option_gen"),
+				slog.String("kind", string(OutputTable)),
+				slog.String("nl", st.NL),
+				slog.Int("rows", len(st.Result.Rows)),
+			)
+			return &PipelineOutput{Kind: OutputTable, Table: buildTableData(st.Result)}, nil
+		case nodes.PresentRaw:
+			slog.Info("session output",
+				slog.String("category", logging.CategorySession),
+				slog.String("node", "option_gen"),
+				slog.String("kind", string(OutputRaw)),
+				slog.String("nl", st.NL),
+			)
+			return &PipelineOutput{Kind: OutputRaw, Raw: buildRaw(st.Result)}, nil
+		default:
+			slog.Info("session output",
+				slog.String("category", logging.CategorySession),
+				slog.String("node", "option_gen"),
+				slog.String("kind", string(OutputOption)),
+				slog.String("nl", st.NL),
+				slog.String("type", fmt.Sprintf("%v", (*res.Option)["type"])),
+				slog.Any("title", (*res.Option)["title"]),
+			)
+			return &PipelineOutput{Kind: OutputOption, Option: res.Option}, nil
+		}
+	})
+
+	// to_table：把查询结果确定性组装为表格输出（零 LLM 调用）。
+	toTableLambda := compose.InvokableLambda(func(ctx context.Context, st *nodes.State) (*PipelineOutput, error) {
 		slog.Info("session output",
 			slog.String("category", logging.CategorySession),
-			slog.String("node", "option_gen"),
-			slog.String("kind", string(OutputOption)),
+			slog.String("node", "to_table"),
+			slog.String("kind", string(OutputTable)),
 			slog.String("nl", st.NL),
-			slog.String("type", fmt.Sprintf("%v", (*opt)["type"])),
-			slog.Any("title", (*opt)["title"]),
+			slog.Int("rows", len(st.Result.Rows)),
 		)
-		return &PipelineOutput{Kind: OutputOption, Option: opt}, nil
+		return &PipelineOutput{Kind: OutputTable, Table: buildTableData(st.Result)}, nil
+	})
+
+	// to_raw：把查询结果提取为直接结果输出（零 LLM 调用）。
+	toRawLambda := compose.InvokableLambda(func(ctx context.Context, st *nodes.State) (*PipelineOutput, error) {
+		slog.Info("session output",
+			slog.String("category", logging.CategorySession),
+			slog.String("node", "to_raw"),
+			slog.String("kind", string(OutputRaw)),
+			slog.String("nl", st.NL),
+		)
+		return &PipelineOutput{Kind: OutputRaw, Raw: buildRaw(st.Result)}, nil
 	})
 
 	// 新建一张以 Query 为输入、PipelineOutput 为输出的有向图，并注册全部节点。
@@ -345,6 +407,8 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 		{key: "nl2sql", node: nl2sqlLambda},
 		{key: "execute", node: executeLambda},
 		{key: "option_gen", node: optionGenLambda},
+		{key: "to_table", node: toTableLambda},
+		{key: "to_raw", node: toRawLambda},
 		{key: "to_clarification", node: toClarification},
 	} {
 		if err := g.AddLambdaNode(node.key, node.node, compose.WithNodeName(node.key)); err != nil {
@@ -381,14 +445,22 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 	if err := g.AddEdge("nl2sql", "execute"); err != nil {
 		return nil, fmt.Errorf("pipeline: add edge nl2sql->execute: %w", err)
 	}
-	if err := g.AddEdge("execute", "option_gen"); err != nil {
-		return nil, fmt.Errorf("pipeline: add edge execute->option_gen: %w", err)
+	// execute 之后按呈现形式分流：chart→option_gen，table→to_table，raw→to_raw。
+	if err := g.AddBranch("execute", newPresentBranch()); err != nil {
+		return nil, fmt.Errorf("pipeline: add branch from execute: %w", err)
 	}
-	if err := g.AddEdge("sandbox_exec", "option_gen"); err != nil {
-		return nil, fmt.Errorf("pipeline: add edge sandbox_exec->option_gen: %w", err)
+	// sandbox_exec 之后按呈现形式分流（python 分支同样支持 table/raw 输出）。
+	if err := g.AddBranch("sandbox_exec", newPresentBranch()); err != nil {
+		return nil, fmt.Errorf("pipeline: add branch from sandbox_exec: %w", err)
 	}
 	if err := g.AddEdge("option_gen", compose.END); err != nil {
 		return nil, fmt.Errorf("pipeline: add edge option_gen->END: %w", err)
+	}
+	if err := g.AddEdge("to_table", compose.END); err != nil {
+		return nil, fmt.Errorf("pipeline: add edge to_table->END: %w", err)
+	}
+	if err := g.AddEdge("to_raw", compose.END); err != nil {
+		return nil, fmt.Errorf("pipeline: add edge to_raw->END: %w", err)
 	}
 	if err := g.AddEdge("to_clarification", compose.END); err != nil {
 		return nil, fmt.Errorf("pipeline: add edge to_clarification->END: %w", err)

@@ -74,10 +74,18 @@ func (f *fakeSandboxExecutor) Execute(_ context.Context, script string, data []b
 
 func (f *fakeSandboxExecutor) LastScriptPath() string { return f.lastScriptPath }
 
-// branchModel 根据路由模式输出固定 LLM 结果：router 输出指定 mode，
+// branchModel 根据路由模式输出固定 LLM 结果：router 输出指定 mode（不含
+// present 字段，回归验证缺失 present 时默认 chart 的既有行为），
 // gen_queries 输出预取 SQL，gen_analysis 输出合法脚本，其余节点（澄清/SQL/图表）
 // 输出与冒烟测试一致。gen_queries 与 nl2sql 都含 "SQL 专家"，通过 "queries" 关键词区分。
 func branchModel(mode string) *fakeChatModel {
+	return branchModelWithPresent(mode, "")
+}
+
+// branchModelWithPresent 在 branchModel 基础上支持显式指定呈现形式 present：
+// present 非空时 router 输出三字段 JSON；为空时输出旧版两字段 JSON（router
+// 对缺失 present 回退默认 chart，用于向后兼容回归验证）。
+func branchModelWithPresent(mode, present string) *fakeChatModel {
 	return &fakeChatModel{
 		script: func(in []*schema.Message) string {
 			var sys strings.Builder
@@ -90,6 +98,9 @@ func branchModel(mode string) *fakeChatModel {
 			case strings.Contains(s, "意图澄清"):
 				return `{"clear": true, "questions": [], "candidate_tables": ["sales"]}`
 			case strings.Contains(s, "需求路由专家"):
+				if present != "" {
+					return fmt.Sprintf(`{"mode": %q, "present": %q, "reason": "test routed"}`, mode, present)
+				}
 				return fmt.Sprintf(`{"mode": %q, "reason": "test routed"}`, mode)
 			case strings.Contains(s, "Python 数据分析专家"):
 				return fakeGenAnalysisJSON
@@ -164,6 +175,8 @@ var branchTopologyNodes = map[string]bool{
 	"nl2sql":       true,
 	"execute":      true,
 	"option_gen":   true,
+	"to_table":     true,
+	"to_raw":       true,
 }
 
 // branchObserved 过滤记录中的关键拓扑节点，返回按执行序排列的节点名。
@@ -296,6 +309,108 @@ func TestGraphBranchPythonWithoutSandboxErrors(t *testing.T) {
 	defer ds.mu.Unlock()
 	if len(ds.queries) != 1 || !strings.Contains(ds.queries[0], "FROM sales") {
 		t.Fatalf("unconfigured sandbox should execute fetch SQL once, got %v", ds.queries)
+	}
+}
+
+// TestGraphBranchSQLPresentTable 验证 sql 分支 + present=table 时走
+// nl2sql → execute → to_table 确定性组装链路（零 LLM 调用），输出
+// kind=table 且 Table 负载与查询结果完全一致，不经过 option_gen。
+func TestGraphBranchSQLPresentTable(t *testing.T) {
+	ds := newSmokeDatasource()
+	r := buildBranchPipeline(t, branchModelWithPresent(nodes.ModeSQL, nodes.PresentTable), ds, nil, newBranchConfig())
+
+	rec := &nodeRecorder{}
+	out, err := r.Invoke(context.Background(), &Query{NL: "查询近6个月各区域各产品的销售额"},
+		compose.WithCallbacks(recordCallback(rec)))
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	if out.Kind != OutputTable || out.Table == nil {
+		t.Fatalf("expected kind=table with non-nil table, got kind=%q", out.Kind)
+	}
+	if out.Option != nil || out.Raw != nil {
+		t.Fatalf("table output must not carry option/raw, got option=%v raw=%v", out.Option, out.Raw)
+	}
+	if !equalStrings(out.Table.Columns, []string{"region", "product", "amount"}) {
+		t.Fatalf("table columns = %v, want [region product amount]", out.Table.Columns)
+	}
+	if len(out.Table.Rows) != 2 || out.Table.TotalCount != 2 {
+		t.Fatalf("table rows = %v, total = %d, want 2 rows / total 2", out.Table.Rows, out.Table.TotalCount)
+	}
+	if got := branchObserved(rec); !equalStrings(got, []string{"clarify", "nl2sql", "execute", "to_table"}) {
+		t.Fatalf("expected node order [clarify nl2sql execute to_table], got %v", got)
+	}
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+	if len(ds.queries) != 1 || !strings.Contains(ds.queries[0], "FROM sales") {
+		t.Fatalf("expected exactly one query on sales, got %v", ds.queries)
+	}
+}
+
+// TestGraphBranchSQLPresentRaw 验证 sql 分支 + present=raw 时走
+// nl2sql → execute → to_raw 直接结果链路，输出 kind=raw 且 Raw 为
+// 按列名映射的对象数组，不经过 option_gen。
+func TestGraphBranchSQLPresentRaw(t *testing.T) {
+	ds := newSmokeDatasource()
+	r := buildBranchPipeline(t, branchModelWithPresent(nodes.ModeSQL, nodes.PresentRaw), ds, nil, newBranchConfig())
+
+	rec := &nodeRecorder{}
+	out, err := r.Invoke(context.Background(), &Query{NL: "查询近6个月各区域各产品的销售额"},
+		compose.WithCallbacks(recordCallback(rec)))
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	if out.Kind != OutputRaw || out.Raw == nil {
+		t.Fatalf("expected kind=raw with non-nil raw, got kind=%q", out.Kind)
+	}
+	if out.Option != nil || out.Table != nil {
+		t.Fatalf("raw output must not carry option/table, got option=%v table=%v", out.Option, out.Table)
+	}
+	objs, ok := out.Raw.([]map[string]any)
+	if !ok {
+		t.Fatalf("raw = %T, want []map[string]any for multi-row result", out.Raw)
+	}
+	if len(objs) != 2 || objs[0]["region"] != "华东" || objs[0]["amount"] != float64(128000) {
+		t.Fatalf("raw objects = %v, want two rows with region=华东 amount=128000", objs)
+	}
+	if got := branchObserved(rec); !equalStrings(got, []string{"clarify", "nl2sql", "execute", "to_raw"}) {
+		t.Fatalf("expected node order [clarify nl2sql execute to_raw], got %v", got)
+	}
+}
+
+// TestGraphBranchPythonPresentTable 验证 python 分支 + present=table 时，
+// 沙箱执行结果确定性组装为表格输出，节点顺序为 python 取数链路 + to_table。
+func TestGraphBranchPythonPresentTable(t *testing.T) {
+	ds := newSmokeDatasource()
+	sbx := &fakeSandboxExecutor{
+		result: &datasource.QueryResult{
+			Columns:    []string{"cluster", "count"},
+			Types:      []datasource.ColumnType{datasource.ColumnTypeNumber, datasource.ColumnTypeNumber},
+			Rows:       [][]any{{int64(0), int64(100)}, {int64(1), int64(50)}},
+			TotalCount: 2,
+		},
+		lastScriptPath: `C:\tmp\script_1750000000_a1b2c3d4.py`,
+	}
+	r := buildBranchPipeline(t, branchModelWithPresent(nodes.ModePython, nodes.PresentTable), ds, sbx, newBranchConfig())
+
+	rec := &nodeRecorder{}
+	out, err := r.Invoke(context.Background(), &Query{NL: "对近一年各品类销量做聚类分析并列出各簇分布"},
+		compose.WithCallbacks(recordCallback(rec)))
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	if out.Kind != OutputTable || out.Table == nil {
+		t.Fatalf("expected kind=table with non-nil table, got kind=%q", out.Kind)
+	}
+	if !equalStrings(out.Table.Columns, []string{"cluster", "count"}) || len(out.Table.Rows) != 2 {
+		t.Fatalf("table columns/rows mismatch: %v / %v", out.Table.Columns, out.Table.Rows)
+	}
+	want := []string{"clarify", "gen_queries", "fetch_data", "gen_analysis", "sandbox_exec", "to_table"}
+	if got := branchObserved(rec); !equalStrings(got, want) {
+		t.Fatalf("expected node order %v, got %v", want, got)
+	}
+	if sbx.script != fakePythonScript {
+		t.Fatalf("sandbox executed unexpected script, want %q, got %q", fakePythonScript, sbx.script)
 	}
 }
 

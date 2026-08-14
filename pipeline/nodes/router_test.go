@@ -399,6 +399,177 @@ func TestRouterNodeTemplateFormatFallbackSQL(t *testing.T) {
 	}
 }
 
+// TestClassifyPresentByKeywords 验证呈现形式关键词兜底：图表词→chart、
+// 表格词→table、单值强词→raw，否则默认 chart
+func TestClassifyPresentByKeywords(t *testing.T) {
+	cases := []struct {
+		nl   string
+		want string
+	}{
+		{nl: "统计销售额", want: PresentChart},
+		{nl: "画一张柱状图", want: PresentChart},
+		{nl: "列出所有订单明细", want: PresentTable},
+		{nl: "给我一张清单", want: PresentTable},
+		{nl: "总销售额是多少", want: PresentRaw},
+		{nl: "各区域平均销量", want: PresentRaw},
+		{nl: "hello world", want: PresentChart},
+		{nl: "", want: PresentChart},
+	}
+	for _, c := range cases {
+		if got := classifyPresentByKeywords(c.nl); got != c.want {
+			t.Errorf("classifyPresentByKeywords(%q) = %q, want %q", c.nl, got, c.want)
+		}
+	}
+}
+
+// TestExplicitPresent 验证显式强意图词检测：图表强词优先于表格强词，未命中返回空串
+func TestExplicitPresent(t *testing.T) {
+	cases := []struct {
+		nl   string
+		want string
+	}{
+		{nl: "把各区域销售额画成柱状图", want: PresentChart},
+		{nl: "画个图表看看", want: PresentChart},
+		{nl: "列出订单明细", want: PresentTable},
+		{nl: "给我一份列表", want: PresentTable},
+		{nl: "表格里画图", want: PresentChart}, // 图表强词优先
+		{nl: "统计各区域销售额", want: ""},
+		{nl: "平均销售额趋势", want: ""}, // 单值词不强覆盖，避免误伤
+	}
+	for _, c := range cases {
+		if got := explicitPresent(c.nl); got != c.want {
+			t.Errorf("explicitPresent(%q) = %q, want %q", c.nl, got, c.want)
+		}
+	}
+}
+
+// TestRouterNodePresentTable 验证 LLM 判定 present=table 并写入 State
+func TestRouterNodePresentTable(t *testing.T) {
+	mc := &fakeMetaCache{manifests: sampleManifests(), tables: sampleTables()}
+	n, err := NewRouter(context.Background(), testConfig(0), mc, &fakeChatModel{
+		script: func(_ []*schema.Message) string {
+			return `{"mode": "sql", "present": "table", "reason": "明细列表"}`
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewRouter: %v", err)
+	}
+
+	st, err := n.Invoke(context.Background(), &State{NL: "列出所有订单"})
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	if st.Present != PresentTable {
+		t.Errorf("Present = %q, want table", st.Present)
+	}
+}
+
+// TestRouterNodePresentMissingDefaultsChart 验证 present 缺失时默认 chart（兼容旧输出）
+func TestRouterNodePresentMissingDefaultsChart(t *testing.T) {
+	mc := &fakeMetaCache{manifests: sampleManifests(), tables: sampleTables()}
+	n, err := NewRouter(context.Background(), testConfig(0), mc, &fakeChatModel{
+		script: func(_ []*schema.Message) string {
+			return `{"mode": "sql", "reason": "x"}`
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewRouter: %v", err)
+	}
+
+	st, err := n.Invoke(context.Background(), &State{NL: "统计销售额"})
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	if st.Present != PresentChart {
+		t.Errorf("Present = %q, want default chart", st.Present)
+	}
+}
+
+// TestRouterNodePresentInvalidDefaultsChart 验证 present 越界时默认 chart
+func TestRouterNodePresentInvalidDefaultsChart(t *testing.T) {
+	mc := &fakeMetaCache{manifests: sampleManifests(), tables: sampleTables()}
+	n, err := NewRouter(context.Background(), testConfig(0), mc, &fakeChatModel{
+		script: func(_ []*schema.Message) string {
+			return `{"mode": "sql", "present": "video", "reason": "x"}`
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewRouter: %v", err)
+	}
+
+	st, err := n.Invoke(context.Background(), &State{NL: "统计销售额"})
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	if st.Present != PresentChart {
+		t.Errorf("Present = %q, want default chart", st.Present)
+	}
+}
+
+// TestRouterNodeExplicitChartOverridesLLM 验证用户显式要求图表时硬覆盖 LLM 的
+// table 判定：即使 LLM 输出 present=table，请求含强图表词仍强制 chart
+func TestRouterNodeExplicitChartOverridesLLM(t *testing.T) {
+	mc := &fakeMetaCache{manifests: sampleManifests(), tables: sampleTables()}
+	n, err := NewRouter(context.Background(), testConfig(0), mc, &fakeChatModel{
+		script: func(_ []*schema.Message) string {
+			return `{"mode": "sql", "present": "table", "reason": "x"}`
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewRouter: %v", err)
+	}
+
+	st, err := n.Invoke(context.Background(), &State{NL: "把订单列表画成柱状图"})
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	if st.Present != PresentChart {
+		t.Errorf("Present = %q, want chart (explicit user intent overrides)", st.Present)
+	}
+}
+
+// TestRouterNodeExplicitTableOverridesLLM 验证用户显式要求表格时硬覆盖 LLM 的
+// chart 判定
+func TestRouterNodeExplicitTableOverridesLLM(t *testing.T) {
+	mc := &fakeMetaCache{manifests: sampleManifests(), tables: sampleTables()}
+	n, err := NewRouter(context.Background(), testConfig(0), mc, &fakeChatModel{
+		script: func(_ []*schema.Message) string {
+			return `{"mode": "sql", "present": "chart", "reason": "x"}`
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewRouter: %v", err)
+	}
+
+	st, err := n.Invoke(context.Background(), &State{NL: "我要订单的明细列表"})
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	if st.Present != PresentTable {
+		t.Errorf("Present = %q, want table (explicit user intent overrides)", st.Present)
+	}
+}
+
+// TestRouterNodePresentKeywordFallback 验证 LLM 输出非法 JSON 时，关键词兜底
+// 同时判定 mode 与 present
+func TestRouterNodePresentKeywordFallback(t *testing.T) {
+	mc := &fakeMetaCache{manifests: sampleManifests(), tables: sampleTables()}
+	n, err := NewRouter(context.Background(), testConfig(0), mc, &fakeChatModel{
+		script: func(_ []*schema.Message) string { return "not a json" },
+	})
+	if err != nil {
+		t.Fatalf("NewRouter: %v", err)
+	}
+
+	st, err := n.Invoke(context.Background(), &State{NL: "列出所有订单明细"})
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	if st.Present != PresentTable {
+		t.Errorf("Present = %q, want table via keyword fallback", st.Present)
+	}
+}
+
 // TestStateJSONRoundTrip 验证 State JSON round-trip 后关键字段保持一致。
 // 覆盖 sql / python 两种 mode 的字段，确保中间状态可序列化（便于调试与日志）。
 func TestStateJSONRoundTrip(t *testing.T) {
@@ -411,6 +582,7 @@ func TestStateJSONRoundTrip(t *testing.T) {
 		Reason:          "router reason",
 		SqlAttempts:     1,
 		Mode:            ModePython,
+		Present:         PresentRaw,
 		Script:          "import json\nprint(1)",
 		ScriptReason:    "gen_analysis reason",
 		ScriptAttempts:  2,
@@ -430,7 +602,7 @@ func TestStateJSONRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(b, &got); err != nil {
 		t.Fatalf("Unmarshal State: %v", err)
 	}
-	if got.NL != orig.NL || got.Mode != orig.Mode || got.Script != orig.Script || got.ScriptFile != orig.ScriptFile {
+	if got.NL != orig.NL || got.Mode != orig.Mode || got.Present != orig.Present || got.Script != orig.Script || got.ScriptFile != orig.ScriptFile {
 		t.Errorf("round-trip mismatch: orig=%#v got=%#v", orig, got)
 	}
 	if len(got.History) != 1 || got.History[0].Question != "q" {

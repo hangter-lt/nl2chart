@@ -61,14 +61,17 @@ func TestOptionGenNodeSuccess(t *testing.T) {
 	}
 
 	st := &State{NL: "各区域销售额", Result: sampleResult()}
-	opt, err := n.Invoke(context.Background(), st)
+	res, err := n.Invoke(context.Background(), st)
 	if err != nil {
 		t.Fatalf("Invoke: %v", err)
 	}
-	if opt == nil {
+	if res.Display != PresentChart {
+		t.Errorf("Display = %q, want chart", res.Display)
+	}
+	if res.Option == nil {
 		t.Fatal("option should not be nil")
 	}
-	if err := opt.Validate(); err != nil {
+	if err := res.Option.Validate(); err != nil {
 		t.Fatalf("generated option should be valid: %v", err)
 	}
 }
@@ -90,12 +93,100 @@ func TestOptionGenNodeRetryThenSuccess(t *testing.T) {
 		t.Fatalf("NewOptionGen: %v", err)
 	}
 
-	opt, err := n.Invoke(context.Background(), &State{NL: "各区域销售额", Result: sampleResult()})
+	res, err := n.Invoke(context.Background(), &State{NL: "各区域销售额", Result: sampleResult()})
 	if err != nil {
 		t.Fatalf("Invoke: %v", err)
 	}
-	if opt == nil {
+	if res.Option == nil {
 		t.Fatal("option should not be nil")
+	}
+	if calls != 2 {
+		t.Errorf("calls = %d, want 2 (retry happened)", calls)
+	}
+}
+
+// TestOptionGenNodeDowngradeToTable 验证模型判断数据不适合可视化时降级为表格
+func TestOptionGenNodeDowngradeToTable(t *testing.T) {
+	n, err := NewOptionGen(context.Background(), testConfig(0), &fakeChatModel{
+		script: func(_ []*schema.Message) string {
+			return `{"display": "table", "reason": "明细列表，无可视化价值"}`
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewOptionGen: %v", err)
+	}
+
+	res, err := n.Invoke(context.Background(), &State{NL: "列出订单明细", Result: sampleResult()})
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	if res.Display != PresentTable {
+		t.Errorf("Display = %q, want table", res.Display)
+	}
+	if res.Option != nil {
+		t.Errorf("option should be nil for table display, got %v", res.Option)
+	}
+}
+
+// TestOptionGenNodeDowngradeToRaw 验证单值结果降级为直接输出
+func TestOptionGenNodeDowngradeToRaw(t *testing.T) {
+	n, err := NewOptionGen(context.Background(), testConfig(0), &fakeChatModel{
+		script: func(_ []*schema.Message) string { return `{"display": "raw"}` },
+	})
+	if err != nil {
+		t.Fatalf("NewOptionGen: %v", err)
+	}
+
+	res, err := n.Invoke(context.Background(), &State{NL: "总销售额是多少", Result: sampleResult()})
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	if res.Display != PresentRaw {
+		t.Errorf("Display = %q, want raw", res.Display)
+	}
+}
+
+// TestOptionGenNodeExplicitChartNoDowngrade 验证用户显式要求图表时禁止降级：
+// 模型输出 table/raw 视为本次尝试失败（无重试时直接报错）
+func TestOptionGenNodeExplicitChartNoDowngrade(t *testing.T) {
+	n, err := NewOptionGen(context.Background(), testConfig(0), &fakeChatModel{
+		script: func(_ []*schema.Message) string { return `{"display": "table"}` },
+	})
+	if err != nil {
+		t.Fatalf("NewOptionGen: %v", err)
+	}
+
+	_, err = n.Invoke(context.Background(), &State{NL: "把各区域销售额画成柱状图", Result: sampleResult()})
+	if err == nil {
+		t.Fatal("Invoke should fail when user explicitly requires a chart but model downgrades")
+	}
+	if !strings.Contains(err.Error(), "user explicitly requires a chart") {
+		t.Errorf("error should mention explicit chart requirement, got %v", err)
+	}
+}
+
+// TestOptionGenNodeExplicitChartDowngradeRetry 验证显式要图被降级后重试成功生成图表
+func TestOptionGenNodeExplicitChartDowngradeRetry(t *testing.T) {
+	calls := 0
+	n, err := NewOptionGen(context.Background(), testConfig(1), &fakeChatModel{
+		script: func(_ []*schema.Message) string {
+			calls++
+			if calls == 1 {
+				return `{"display": "table"}`
+			}
+			return validOptionJSON
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewOptionGen: %v", err)
+	}
+
+	res, err := n.Invoke(context.Background(), &State{NL: "把各区域销售额画成柱状图", Result: sampleResult()})
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	if res.Display != PresentChart || res.Option == nil {
+		t.Errorf("Display = %q, Option = %v, want chart with option after retry", res.Display, res.Option)
 	}
 	if calls != 2 {
 		t.Errorf("calls = %d, want 2 (retry happened)", calls)

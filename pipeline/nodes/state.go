@@ -34,6 +34,7 @@ type State struct {
 	Reason          string                  `json:"reason,omitempty"`           // Reason 生成 SQL 时的理由说明。
 	SqlAttempts     int                     `json:"sql_attempts,omitempty"`     // SqlAttempts 生成 SQL 实际尝试次数（含首次）。
 	Mode            string                  `json:"mode,omitempty"`             // Mode 请求复杂度路由结果：sql（简单，走 nl2sql 链路）或 python（复杂，走沙箱脚本）。
+	Present         string                  `json:"present,omitempty"`          // Present 呈现形式路由结果：chart/table/raw，由 router 判定，option_gen 可降级覆盖。
 	Script          string                  `json:"script,omitempty"`           // Script gen_analysis 节点生成的 Python 脚本源码。
 	ScriptReason    string                  `json:"script_reason,omitempty"`    // ScriptReason 生成脚本或查询时的理由说明。
 	ScriptAttempts  int                     `json:"script_attempts,omitempty"`  // ScriptAttempts 生成脚本或查询实际尝试次数（含首次）。
