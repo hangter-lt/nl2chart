@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"sync"
 
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/schema"
@@ -16,7 +17,7 @@ import (
 // ChatEvent 描述一轮执行中下发给前端的单个事件。
 type ChatEvent struct {
 	// Type 事件类型："text"（助手文本增量）/ "result"（工具结果）/
-	// "done"（本轮结束）/ "error"（执行出错）。
+	// "progress"（pipeline 节点过程）/ "done"（本轮结束）/ "error"（执行出错）。
 	Type string `json:"type"`
 	// Content text 事件的增量内容。
 	Content string `json:"content"`
@@ -32,6 +33,11 @@ type ChatEvent struct {
 	Questions []string `json:"questions,omitempty"`
 	// Error error 事件的错误描述。
 	Error string `json:"error,omitempty"`
+	// Node / Phase / DurationMS / Summary 仅在 progress 事件中携带（平铺契约）。
+	Node       string `json:"node,omitempty"`
+	Phase      string `json:"phase,omitempty"`
+	DurationMS int64  `json:"duration_ms,omitempty"`
+	Summary    any    `json:"summary,omitempty"`
 }
 
 // Runner 执行一轮对话并把事件按序回调给 onEvent。
@@ -63,6 +69,20 @@ func NewAgentRunner(ag *adk.ChatModelAgent) *AgentRunner {
 //   - 事件/执行出错：回调 error 事件并终止；
 //   - 正常结束后回调一次 done 事件。
 func (r *AgentRunner) Run(ctx context.Context, history []*schema.Message, userContent string, onEvent func(ChatEvent) error) ([]*schema.Message, error) {
+	// 工具执行 goroutine 中的回调 handler 与主事件循环都会调用 onEvent，
+	// 用互斥锁串行化，保证写 SSE 的事件顺序一致。
+	var mu sync.Mutex
+	emit := func(ev ChatEvent) error {
+		mu.Lock()
+		defer mu.Unlock()
+		return onEvent(ev)
+	}
+
+	// 注入 ProgressSink，把 pipeline 节点过程事件实时转发为 progress 事件。
+	ctx = pipeline.WithProgressSink(ctx, &progressSink{emit: func(ev pipeline.ProgressEvent) {
+		_ = emit(ChatEvent{Type: EventProgress, Node: ev.Node, Phase: ev.Phase, DurationMS: ev.DurationMS, Summary: ev.Summary})
+	}})
+
 	messages := make([]*schema.Message, 0, len(history)+1)
 	messages = append(messages, history...)
 	messages = append(messages, schema.UserMessage(userContent))
@@ -78,7 +98,7 @@ func (r *AgentRunner) Run(ctx context.Context, history []*schema.Message, userCo
 			break
 		}
 		if ev.Err != nil {
-			if err := onEvent(ChatEvent{Type: EventError, Error: ev.Err.Error()}); err != nil {
+			if err := emit(ChatEvent{Type: EventError, Error: ev.Err.Error()}); err != nil {
 				return newMessages, err
 			}
 			return newMessages, fmt.Errorf("agent run: %w", ev.Err)
@@ -106,11 +126,11 @@ func (r *AgentRunner) Run(ctx context.Context, history []*schema.Message, userCo
 			inc := diffText(prev, msg.Content)
 			sentText[msg] = msg.Content
 			newMessages = append(newMessages, msg)
-			if err := onEvent(ChatEvent{Type: EventText, Content: inc}); err != nil {
+			if err := emit(ChatEvent{Type: EventText, Content: inc}); err != nil {
 				return newMessages, err
 			}
 		case schema.Tool:
-			if err := emitResult(msg, onEvent); err != nil {
+			if err := emitResult(msg, emit); err != nil {
 				return newMessages, err
 			}
 			// 保留原始 JSON Content，供下一轮工具上下文使用
@@ -118,11 +138,18 @@ func (r *AgentRunner) Run(ctx context.Context, history []*schema.Message, userCo
 		}
 	}
 
-	if err := onEvent(ChatEvent{Type: EventDone}); err != nil {
+	if err := emit(ChatEvent{Type: EventDone}); err != nil {
 		return newMessages, err
 	}
 	return newMessages, nil
 }
+
+// progressSink 将 pipeline 节点过程事件转发为 SSE progress 事件。
+type progressSink struct {
+	emit func(ev pipeline.ProgressEvent)
+}
+
+func (s *progressSink) Emit(ev pipeline.ProgressEvent) { s.emit(ev) }
 
 // diffText 返回 full 相对 prev 的新增片段：同一次 Run 内同一助手消息只回调
 // 内容的新增部分，保证前端追加不重复。prev 必须是 full 的前缀。
@@ -229,6 +256,8 @@ const (
 	EventText = "text"
 	// EventResult 工具结果事件。
 	EventResult = "result"
+	// EventProgress pipeline 节点过程事件。
+	EventProgress = "progress"
 	// EventDone 本轮结束事件。
 	EventDone = "done"
 	// EventError 执行出错事件。

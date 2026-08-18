@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/cloudwego/eino/schema"
@@ -195,5 +196,46 @@ func TestSchemaMessagesFromHistory(t *testing.T) {
 	}
 	if msgs[2].Role != schema.Tool || msgs[2].Content != `{"kind":"table"}` {
 		t.Errorf("msgs[2] = (%q, %q)", msgs[2].Role, msgs[2].Content)
+	}
+}
+
+// TestChatEventProgressJSON 验证 progress 事件序列化为平铺结构（node/phase/duration_ms/summary
+// 位于顶层，不嵌套在 progress 键下）且字段名为小写
+func TestChatEventProgressJSON(t *testing.T) {
+	ev := ChatEvent{
+		Type:       EventProgress,
+		Node:       "nl2sql",
+		Phase:      "end",
+		DurationMS: 123,
+		Summary:    map[string]any{"sql": "SELECT 1"},
+	}
+	b, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatalf("json.Marshal() error = %v", err)
+	}
+	got := string(b)
+	for _, sub := range []string{
+		`"type":"progress"`,
+		`"node":"nl2sql"`,
+		`"phase":"end"`,
+		`"duration_ms":123`,
+		`"summary":{`,
+	} {
+		if !strings.Contains(got, sub) {
+			t.Errorf("marshaled JSON should contain %q, got %s", sub, got)
+		}
+	}
+	if strings.Contains(got, `"progress":{`) {
+		t.Errorf("marshaled JSON should not nest payload under progress key, got %s", got)
+	}
+}
+
+// TestProgressSinkEmit 验证 progressSink 把 pipeline 节点过程事件原样转发给 emit 回调
+func TestProgressSinkEmit(t *testing.T) {
+	var got pipeline.ProgressEvent
+	s := &progressSink{emit: func(ev pipeline.ProgressEvent) { got = ev }}
+	s.Emit(pipeline.ProgressEvent{Node: "execute", Phase: "start", DurationMS: 0})
+	if got.Node != "execute" || got.Phase != "start" || got.DurationMS != 0 {
+		t.Errorf("progressSink.Emit() = %+v, want node=execute phase=start duration=0", got)
 	}
 }

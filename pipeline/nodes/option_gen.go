@@ -34,6 +34,7 @@ const optionGenSystemPrompt = `你是数据可视化专家。请根据给定的�
 - "type"：取值为 "bar"、"line"、"pie"、"scatter"、"funnel"、"radar"、"area" 之一
 - "title"：对象，形如 {"text": "图表标题"}；请根据用户请求提炼简洁的标题
 - "series"：非空的序列对象数组，每个对象需包含 "name"、"type" 与 "data"
+- "legend"：图例对象，建议始终提供；多系列图表（多个 series 或 pie/funnel 等）必须配置，其 "data" 应列出各序列的 "name"（饼图列出各扇区名称），并放在合理位置（坐标轴图顶部、饼图底部），便于识别各数据项
 
 bar/line/scatter/area 还需包含：
 - "xAxis"：非空的对象或数组，描述 X 轴

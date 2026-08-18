@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/cloudwego/eino/compose"
+
+	"nl2chart/pipeline"
 )
 
 type testInput struct {
@@ -115,5 +117,51 @@ func TestInvokableGraphTool_PointerInput(t *testing.T) {
 	}
 	if got.Result != "processed:world" {
 		t.Errorf("InvokableRun() Result = %q, want %q", got.Result, "processed:world")
+	}
+}
+
+// progressRecorder 记录通过 sink 收到的 pipeline 节点过程事件，用于断言转发。
+type progressRecorder struct {
+	events []pipeline.ProgressEvent
+}
+
+func (s *progressRecorder) Emit(ev pipeline.ProgressEvent) { s.events = append(s.events, ev) }
+
+// TestGraphToolEmitsProgress 验证 InvokableRun 执行图时通过注入的 ProgressSink
+// 转发观察节点（nl2sql）的过程事件。
+func TestGraphToolEmitsProgress(t *testing.T) {
+	g := compose.NewGraph[*testInput, string]()
+	if err := g.AddLambdaNode("nl2sql", compose.InvokableLambda(func(_ context.Context, in *testInput) (string, error) {
+		return "ok:" + in.Query, nil
+	}), compose.WithNodeName("nl2sql")); err != nil {
+		t.Fatalf("AddLambdaNode() error = %v", err)
+	}
+	if err := g.AddEdge(compose.START, "nl2sql"); err != nil {
+		t.Fatalf("AddEdge(START, nl2sql) error = %v", err)
+	}
+	if err := g.AddEdge("nl2sql", compose.END); err != nil {
+		t.Fatalf("AddEdge(nl2sql, END) error = %v", err)
+	}
+
+	gt, err := NewInvokableGraphTool(g, "test_tool", "test desc")
+	if err != nil {
+		t.Fatalf("NewInvokableGraphTool() error = %v", err)
+	}
+
+	sink := &progressRecorder{}
+	ctx := pipeline.WithProgressSink(context.Background(), sink)
+	if _, err := gt.InvokableRun(ctx, `{"query":"hello"}`); err != nil {
+		t.Fatalf("InvokableRun() error = %v", err)
+	}
+
+	found := false
+	for _, ev := range sink.events {
+		if ev.Node == "nl2sql" && ev.Phase == "start" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("events = %+v, want at least one start event of node nl2sql", sink.events)
 	}
 }

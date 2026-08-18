@@ -24,6 +24,25 @@ function chartTypeLabel(option: any): string {
 }
 
 /**
+ * 补齐图表的默认交互要素（后端 option 常缺失）：
+ *  - tooltip：未配置时补一个（带坐标轴用 axis，无轴图表用 item），悬停即可查看数值；
+ *  - legend：未配置时补默认图例，展示各序列名称，并让饼图可按扇区名称筛选。
+ * 已有配置则保留。不修改传入的 option 对象。 */
+function ensureChartDefaults(opt: any): any {
+  if (!opt) return opt;
+  const copy = Array.isArray(opt) ? [...opt] : { ...opt };
+  const hasCartesianAxis = Array.isArray(copy.xAxis) || copy.xAxis;
+  if (!copy.tooltip) copy.tooltip = { trigger: hasCartesianAxis ? 'axis' : 'item' };
+  if (!copy.legend) {
+    copy.legend = {
+      type: 'scroll',
+      top: hasCartesianAxis ? 0 : 'bottom',
+    };
+  }
+  return copy;
+}
+
+/**
  * 基于 ECharts 的图表视图：
  *  - useRef 保存容器 DOM，useEffect 初始化实例并在卸载时 dispose；
  *  - option 变化时 setOption（notMerge 防止残留旧序列）；
@@ -50,7 +69,7 @@ export default function ChartView({ option }: Props) {
 
   useEffect(() => {
     if (!chartRef.current) return;
-    chartRef.current.setOption(option, { notMerge: true });
+    chartRef.current.setOption(ensureChartDefaults(option), { notMerge: true });
     // 首次渲染容器可能尚未完成布局，强制 resize 保证尺寸正确
     requestAnimationFrame(() => chartRef.current?.resize());
   }, [option]);

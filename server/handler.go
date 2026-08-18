@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/cloudwego/eino/schema"
 )
 
 // writeJSON 以 JSON 形式写入响应；序列化失败时兜底写 500。
@@ -172,7 +174,17 @@ func (h *Handler) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
+	// 收集本轮处理过程步骤（SSE progress 事件），随后挂到最后一条 assistant 消息上持久化
+	var steps []ProgressStep
 	newMessages, runErr := h.runner.Run(ctx, history, content, func(ev ChatEvent) error {
+		if ev.Type == EventProgress {
+			steps = append(steps, ProgressStep{
+				Node:       ev.Node,
+				Phase:      ev.Phase,
+				DurationMS: ev.DurationMS,
+				Summary:    ev.Summary,
+			})
+		}
 		if err := writeSSE(w, ev); err != nil {
 			return err // 客户端断开等写错误：中止事件流
 		}
@@ -180,9 +192,23 @@ func (h *Handler) handleChat(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 
-	// runner 产出的消息逐条持久化（即使中途出错也保存已产出的部分）
-	for _, m := range newMessages {
-		if err := h.store.AppendMessage(id, messageFromSchema(m)); err != nil {
+	// runner 产出的消息逐条持久化（即使中途出错也保存已产出的部分）；
+	// 本轮处理步骤挂到最后一条 assistant 消息上，供切换会话后回显。
+	// 持久化前压缩为每节点一条最终记录（去掉 start 瞬态）：start+end 两条
+	// 会让回显出现“进行中 + 已完成”重复行；中断残留的只有 start 的节点丢弃。
+	steps = filterDanglingSteps(steps)
+	lastAssistant := -1
+	for i, m := range newMessages {
+		if m.Role == schema.Assistant {
+			lastAssistant = i
+		}
+	}
+	for i, m := range newMessages {
+		msg := messageFromSchema(m)
+		if i == lastAssistant && len(steps) > 0 {
+			msg.Steps = steps
+		}
+		if err := h.store.AppendMessage(id, msg); err != nil {
 			slog.Error("handler: persist chat message", "conversation_id", id, "error", err)
 		}
 	}
@@ -203,4 +229,21 @@ func (h *Handler) writeStoreError(w http.ResponseWriter, err error) {
 		return
 	}
 	writeError(w, http.StatusInternalServerError, err)
+}
+
+// filterDanglingSteps 压缩步骤事件序列为每个节点一条最终记录：
+// 只保留 end/error 阶段（携带耗时与摘要），start 是流式期间的“进行中”瞬态，
+// 历史回显无需保留，否则每个节点会出现“进行中 + 已完成”重复行；
+// 只有 start 没有收尾（中断轮次）的节点一并丢弃。
+func filterDanglingSteps(steps []ProgressStep) []ProgressStep {
+	if len(steps) == 0 {
+		return steps
+	}
+	out := make([]ProgressStep, 0, len(steps)/2+1)
+	for _, s := range steps {
+		if s.Phase != "start" {
+			out = append(out, s)
+		}
+	}
+	return out
 }

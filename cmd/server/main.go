@@ -147,7 +147,11 @@ func wrapStatic(api http.Handler, staticDir string) http.Handler {
 			fs.ServeHTTP(w, r)
 			return
 		}
-		// SPA fallback：未命中文件时回退到 index.html，由前端路由接管
+		// SPA fallback：未命中文件时回退到 index.html，由前端路由接管。
+		// 不缓存 HTML（no-cache，仍走 ETag/Last-Modified 条件请求），保证每次
+		// 加载引用最新 hash 的构建产物，避免浏览器启发式缓存旧 index.html
+		// 导致加载旧代码或资源 404。
+		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeFile(w, r, filepath.Join(staticDir, "index.html"))
 	})
 }

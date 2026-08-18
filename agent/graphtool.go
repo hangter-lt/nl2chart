@@ -10,6 +10,8 @@ import (
 	toolutils "github.com/cloudwego/eino/components/tool/utils"
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
+
+	"nl2chart/pipeline"
 )
 
 // Compilable 是可被编译为 Eino Runnable 的组合类型（compose.Graph/Chain/Workflow 均满足）。
@@ -62,7 +64,7 @@ func (g *InvokableGraphTool[I, O]) InvokableRun(ctx context.Context, argumentsIn
 	if err != nil {
 		return "", fmt.Errorf("graphtool: compile graph: %w", err)
 	}
-	out, err := r.Invoke(ctx, input)
+	out, err := r.Invoke(ctx, input, compose.WithCallbacks(pipeline.NewProgressHandler()))
 	if err != nil {
 		return "", err
 	}

@@ -32,6 +32,19 @@ const (
 // ErrNotFound 会话不存在时返回的哨兵错误。
 var ErrNotFound = errors.New("conversation not found")
 
+// ProgressStep 一轮对话的处理过程步骤（对应 SSE progress 事件），
+// 持久化在最后一条 assistant 消息上，供历史回显展示。
+type ProgressStep struct {
+	// Node 节点名（clarify/nl2sql/execute/option_gen 等）。
+	Node string `json:"node"`
+	// Phase 阶段：start / end / error。
+	Phase string `json:"phase"`
+	// DurationMS 节点耗时（毫秒）；start 阶段为 0。
+	DurationMS int64 `json:"duration_ms"`
+	// Summary end 阶段的中间产物摘要；error 阶段为错误信息。
+	Summary any `json:"summary,omitempty"`
+}
+
 // Message 是会话中单条消息的持久化形态。
 type Message struct {
 	// ID 消息唯一标识。
@@ -48,6 +61,8 @@ type Message struct {
 	ToolCallID string `json:"tool_call_id,omitempty"`
 	// ToolCalls 助手消息发起工具调用的声明（用于下一轮还原 assistant 的 tool_calls），仅 assistant 消息有值。
 	ToolCalls []schema.ToolCall `json:"tool_calls,omitempty"`
+	// Steps 本轮处理过程步骤（仅最后一条 assistant 消息有值），用于切换会话后回显。
+	Steps []ProgressStep `json:"steps,omitempty"`
 }
 
 // Conversation 是持久化的会话：元信息 + 消息列表。

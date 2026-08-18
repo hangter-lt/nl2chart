@@ -15,6 +15,8 @@
 - [ ] 4. 防注入
 - [ ] 5. 单条sql走sql模式，多条时及跨库查询走脚本
 - [ ] 6. SQL EXPLAIN 预检
+- [ ] 7. 配置文件增加模式，默认严格模式，数据库仅支持查询权限，带编辑权限禁止使用，测试时可使用宽松模式
+- [ ] 8. 结果解析
 
 
 ## 一、近期遗留优化（已实施方案的收尾项，改动小、收益明确）
@@ -135,3 +137,42 @@
 - [x] Q-4 组件：TaskList（新建/列表/相对时间/删除）、ChatWindow（头部/消息流/输入区/Enter 发送/停止生成）、ChatMessage（分组渲染/内嵌结果）、ChartView（echarts init/setOption/resize）、TableView（截断提示）、ClarifyView（编号块）
 - [x] Q-5 App 状态编排：会话列表/当前会话/消息/流式状态；新建自动切换空窗口、删除后回退最近会话、SSE result 转 kind+payload 消息
 - [x] Q-6 构建验证：npm install（React 19 / Vite 8 / TS 7 / ECharts 6，0 漏洞）+ npm run build 成功产出 web/dist
+- [x] Q-7 SSE progress 事件分发与状态收集：src/api.ts 新增 Step 类型 + ChatStreamHandlers.onProgress 回调 + progress 事件分发；src/App.tsx 流式占位消息初始化 steps:[]，onProgress 以不可变更新按 node 合并 start/end/error 步骤（start 重置/追加、end/error 更新/追加），onDone 后步骤保留在消息上供渲染（npm run build 通过）
+- [x] Q-8 实时处理过程展示（来源：spec expose-agent-progress）：后端 pipeline 新增 ProgressSink/WithProgressSink/NewProgressHandler（pipeline/callback.go，无 sink 时静默保持 CLI 行为）、InvokableGraphTool 注入 compose.WithCallbacks（agent/graphtool.go）、AgentRunner 以 mutex 串行化 onEvent 并转发 SSE 平铺 progress 事件（server/chat.go，type=progress + node/phase/duration_ms/summary）；前端 ChatMessage.tsx StepsList 渲染处理步骤（中文节点名/进行中/成功/失败/耗时/可折叠摘要）+ app.css 步骤样式；端到端冒烟验证 clarify→nl2sql→execute→option_gen 顺序下发（go build/vet/test 与 npm run build 均通过）
+- [x] Q-9 处理步骤体验三项修复（2026-08-14 用户反馈）：
+  - **跨轮次 steps 覆盖**：占位消息 id 由固定 `STREAM_ID` 改为每轮唯一 `stream-${Date.now()}`（App.tsx 新增 streamId state），ChatWindow/ChatMessage 的光标与空消息跳过判定同步改按当前 streamId 匹配，旧轮 steps 不再被覆盖
+  - **摘要布局对齐**：StepsList 由单行 flex 改为两行布局——首行 图标+节点名+状态（节点名固定 min-width 对齐），次行缩进 22px（对齐节点名）放可展开摘要/错误信息（ChatMessage.tsx + app.css）
+  - **步骤持久化**：conversation.go 新增 `Message.Steps []ProgressStep`（node/phase/duration_ms/summary），handleChat 收集 SSE progress 事件挂到最后一条 assistant 消息持久化；前端 groupMessages 保留带 steps 的空内容历史消息，切换会话后回显运行记录（API 冒烟确认：最后一条 assistant 消息 steps=2）
+- [x] Q-10 处理步骤历史回显“进行中”重复行修复（2026-08-14 用户反馈“切换会话后会重复存在一个进行中的节点状态”）：
+  - **根因**：流式期间 onProgress 按节点去重（start 被 end 替换，每节点一条），但后端持久化保留了 start+end 全部事件，历史回显把 start（进行中）和 end（✓）都渲染成行，导致每个节点出现“进行中 + 已完成”重复
+  - **修复**：① 后端 filterDanglingSteps（server/handler.go）持久化前压缩为每节点一条最终记录（只保留 end/error，丢弃 start 瞬态及中断残留的裸 start）；② 前端 StepsList（ChatMessage.tsx）渲染时按节点合并取最后一条，兼容旧会话文件（含 start+end 双条）与实时流式；③ 前端 stopStreaming/onError 清理占位消息上中断残留的“进行中”节点（App.tsx trimDanglingSteps + streamIdRef）
+  - 验证：go build/vet/test 与 npm run build 全绿；API 冒烟全流程轮次持久化 steps=clarify:end,nl2sql:end,execute:end,option_gen:end（每节点单条、无 start）
+- [x] Q-11 切换会话后一轮消息上下顺序互换修复（2026-08-14 用户反馈）：
+  - **根因**：流式展示顺序为「占位消息(文本+steps) → 结果卡片」（先建占位再追加 result）；持久化保存 ADK 语义顺序「tool 结果 → assistant 最终文本」（供对话重放，不可改动），历史回显变成「卡片在上、文本在下」
+  - **修复**：前端 App.tsx 新增 reorderHistoryForDisplay，加载历史后按轮次（user 消息为界）稳定分区——assistant 文本消息移到 tool 结果之前，与流式展示顺序一致；持久化顺序不动（handleSelect / handleDelete 回退加载两处应用）
+  - 验证：npm run build 全绿，服务已重启（纯前端改动）
+- [x] Q-12 摘要展开交互精简（2026-08-14 用户反馈“可展开摘要五个字去掉，只保留前面的展开按钮，按钮放到节点后面，展开的内容还是在节点下面”）：
+  - `<details>` 无法实现「按钮在行内（节点后）+ 内容在行外（节点下方）」，改为受控展开：StepsList（ChatMessage.tsx）用 useState 维护展开节点集合，`.step-line` 内状态后渲染纯图标按钮（▸ 旋转为 ▾，aria-label/title 提示），无文字标签；展开内容 `<pre class="step-summary">` 条件渲染，仍在节点下方（缩进 22px 不变）
+  - 样式（app.css）：删除 `.step-summary summary` 的“可展开摘要”文字样式，新增 `.step-toggle`（16px 无边框图标按钮 + hover/focus 环 + ::before 三角 + open 旋转），`.step-summary` 合并原 pre 的块样式
+  - 验证：npm run build 全绿（tsc + vite）
+- [x] Q-13 脚本分支节点过程不展示修复（2026-08-14 用户反馈“测试脚本分支，只有意图澄清节点和生成图表节点展示在前端”）：
+  - **根因**：callbackObservedNodes（pipeline/callback.go）只观察 clarify/nl2sql/execute/option_gen 四个节点，python 分支的 gen_queries/fetch_data/gen_analysis/sandbox_exec 不在名单内，NewProgressHandler 对它们直接忽略，不发 progress 事件 → 前端只看到首尾两节点
+  - **修复**：① callbackObservedNodes 补入 4 个 python 分支节点（progress 事件实时下发 + CLI debug 日志同步覆盖）；② summarizeNodeOutput 新增对应摘要——gen_queries（取数 SQL 列表 + reason）、fetch_data（解析 ScriptInputData 提取每条查询的源/列/行数，避免全量数据进事件）、gen_analysis（reason + 脚本摘要截断 600）、sandbox_exec（留痕 script_file + 结果列/行数）；③ 前端 NODE_LABELS（ChatMessage.tsx）补中文名：预取查询/预取数据/生成脚本/执行脚本
+  - 验证：go build/vet/test 全绿、npm run build 全绿、服务已重启（8080 监听正常）；待用户在脚本分支请求上复测节点展示
+- [x] Q-14 脚本分支节点显示英文名修复（2026-08-14 用户反馈节点名 gen_queries/fetch_data/gen_analysis/sandbox_exec 为英文）：
+  - **根因**：前端 NODE_LABELS 中文映射已在上轮（Q-13）添加且 dist 产物已包含（grep 确认），但用户浏览器加载的仍是旧 index.html——SPA fallback（cmd/server/main.go wrapStatic）用 http.ServeFile 提供 index.html，未设 Cache-Control，浏览器启发式缓存旧 HTML（引用旧 hash 资源），页面不刷新永远用旧 JS
+  - **修复**：SPA fallback 响应头加 `Cache-Control: no-cache`（保留 ETag/Last-Modified 条件请求），保证每次加载引用最新 hash 的构建产物；静态资源（带 hash 文件名）仍可被缓存
+  - 验证：go build/vet/test 全绿、服务已重启（8080 监听正常）；用户刷新页面（建议硬刷新一次）后即见中文节点名
+- [x] Q-15 意图澄清重复消息精简（2026-08-14 用户反馈"意图澄清时程序方发送了两条内容基本一致的消息"，先选"去掉文本只留蓝色卡片"，后改主意"蓝色框风格不统一，改回单一文本"）：
+  - **根因**：澄清场景下模型生成一段把澄清问题复述成自然语言的文本消息（role=assistant、有 content、无 kind），同时 clarify 节点产出 kind=clarification 的结构化问题卡片，两者内容基本一致，展示重复
+  - **最终方案**：只保留复述文本（markdown + 处理步骤），隐藏蓝色澄清卡片，改回单一文本
+  - **实现**：① ChatWindow.tsx 的 refineClarification 改为"按 user 消息为界分轮，同轮内跳过 kind=clarification 的消息"，保留复述文本（原始消息自带 steps）；② ChatMessage.tsx 移除澄清卡片渲染分支及 ClarifyView/Fragment 引用，澄清不再出现蓝色框
+  - 验证：npm run build 全绿（tsc + vite，产物 hash 更新）；纯前端改动，刷新页面生效
+- [x] Q-17 表格独立气泡集成到消息（2026-08-14 用户反馈"现在表格又是独立的气泡了，我需要的是表格集成在 markdown 中"）：
+  - **根因**：①回显（切换会话）时结果消息 role=tool（kind=table），doGroupMessages 只合并同角色（tool 单独成组），表格渲染成独立带头像的气泡；而流式时 result 事件 role=assistant 天然与文本同组，两边表现不一致。②用户确认分组修复后表格仍是"消息内独立卡片"（带"查询结果/表格"标题栏的 .result-card）
+  - **修复**：① doGroupMessages 增加 mergeToolIntoAssistant——kind 非空的 tool 消息并入相邻 assistant 组（共享头像），回显与流式对齐；② 纯表格轮（collapseTable=false）不再渲染 TableView 卡片，改为 InlineTable——把结构化表格转成 GFM markdown 表格字符串用 ReactMarkdown 渲染（无卡片外壳，与 markdown 融为一体），行数截断时附提示；有 markdown 文本的轮次保持"原始数据（表格）"折叠。③ 用户反馈表格样式变了但仍"分开、位于节点流程下面"（在气泡外）→ 重构 ChatMessage：气泡外壳统一上移到组级，renderItem 改为 renderContent（不含 bubble），文本/结果（表格/图表）/处理步骤全部渲染在同一个 bubble 内，表格不再独立成块
+  - 验证：npm run build 全绿（tsc + vite，产物 hash 更新）；纯前端改动，刷新页面生效（无需重启 Go 服务）
+- [x] Q-16 会话 7468b8d32d02aba3 表格不输出修复（2026-08-14 用户反馈"这个会话的表格没有输出"）：
+  - **根因**：该会话表格轮无 markdown 文本，只有一条 tool(kind=table) 结构化消息，而 renderItem（ChatMessage.tsx）的 table 分支无条件渲染"原始数据（表格）"折叠块（JSON），用户看不到表格。折叠设计源自之前"markdown 表格重复渲染"场景，但纯结构化表格轮不应折叠
+  - **修复**：① renderItem 增加 collapseTable 参数——该组已有 assistant 文本消息时折叠（markdown 内已渲染表格），纯表格轮直接渲染 TableView；② ChatMessage 组件计算 hasText（组内是否存在非空 assistant 文本）传入；③ 顺带加固 refineClarification（ChatWindow.tsx）——仅当同轮存在澄清卡片才删除该卡片，避免误删表格/图表轮的 tool_calls 声明消息
+  - 验证：npm run build 全绿（tsc + vite，产物 hash 更新）；纯前端改动，刷新页面生效

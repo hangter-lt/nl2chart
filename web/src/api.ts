@@ -48,10 +48,19 @@ export function deleteConversation(convId: string): Promise<void> {
   return jsonRequest<void>(`${BASE}/conversations/${convId}`, { method: 'DELETE' });
 }
 
+/** Step 一次处理步骤（pipeline 节点过程事件） */
+export interface Step {
+  node: string;        // 节点名：clarify / nl2sql / execute / option_gen
+  phase: 'start' | 'end' | 'error';
+  duration_ms?: number;
+  summary?: unknown;
+}
+
 /** chatStream 回调 */
 export interface ChatStreamHandlers {
   onText?: (text: string) => void;
   onResult?: (evt: Extract<SSEEvent, { type: 'result' }>) => void;
+  onProgress?: (step: Step) => void;
   onDone?: () => void;
   onError?: (message: string) => void;
 }
@@ -100,6 +109,24 @@ export function chatStream(
       let buffer = '';
 
       const dispatch = (evt: SSEEvent) => {
+        // progress：实时流式期间的处理步骤过程事件（不持久化，历史会话不回放）
+        // SSEEvent 联合类型未声明该 type，此处按原始结构做宽松读取
+        const raw = evt as unknown as {
+          type?: string;
+          node: string;
+          phase: 'start' | 'end' | 'error';
+          duration_ms?: number;
+          summary?: unknown;
+        };
+        if (raw.type === 'progress') {
+          handlers.onProgress?.({
+            node: raw.node,
+            phase: raw.phase,
+            duration_ms: raw.duration_ms,
+            summary: raw.summary,
+          });
+          return;
+        }
         switch (evt.type) {
           case 'text':
             handlers.onText?.(evt.content);

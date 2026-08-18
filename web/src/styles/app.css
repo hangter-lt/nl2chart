@@ -268,6 +268,104 @@
 }
 @keyframes blink { 50% { opacity: 0; } }
 
+/* 处理步骤：assistant 消息内、markdown 下方、结果卡片上方的紧凑列表 */
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+  font-size: var(--text-xs);
+  color: var(--text-dim);
+}
+
+/* 单个节点：首行 图标 + 节点名 + 状态，次行（缩进对齐节点名）放摘要/错误 */
+.step {
+  display: block;
+}
+.step-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  line-height: 1.5;
+  min-height: 20px;
+}
+.step-icon { flex: 0 0 14px; display: grid; place-items: center; }
+
+/* 进行中：主题色圆点呼吸；成功：绿色 ✓；失败：错误色 ✗ */
+.step.step-start .step-icon::before {
+  content: "";
+  width: 7px; height: 7px;
+  border-radius: 50%;
+  background: var(--brand);
+  animation: step-pulse 1.2s ease-in-out infinite;
+}
+.step.step-end .step-icon::before {
+  content: "✓";
+  color: var(--success);
+  font-weight: 700;
+  font-size: 12px;
+}
+.step.step-error .step-icon::before {
+  content: "✗";
+  color: var(--danger);
+  font-weight: 700;
+  font-size: 12px;
+}
+@keyframes step-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+/* 节点名固定列宽：不同长度节点名不对齐导致的错位问题，状态列随之对齐 */
+.step-name { font-weight: 600; color: var(--text); min-width: 4.5em; }
+.step.step-start .step-name { color: var(--brand-deep); }
+.step-status { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+
+/* 展开按钮：节点名/状态后的图标按钮（▸ 展开 → ▾ 收起），点击切换下方摘要显示 */
+.step-toggle {
+  width: 16px; height: 16px;
+  flex: 0 0 16px;
+  display: grid; place-items: center;
+  border: none; background: none;
+  padding: 0;
+  border-radius: 4px;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.step-toggle:hover { background: var(--surface-2); color: var(--text); }
+.step-toggle:focus-visible { outline: 2px solid var(--brand-ring); outline-offset: 1px; }
+.step-toggle::before {
+  content: "";
+  width: 0; height: 0;
+  border-left: 5px solid currentColor;
+  border-top: 3.5px solid transparent;
+  border-bottom: 3.5px solid transparent;
+  transition: transform 0.15s ease;
+}
+.step-toggle.open::before { transform: rotate(90deg); }
+
+/* 展开的摘要内容：仍在节点下方，缩进到节点名（不在节点后同行） */
+.step-summary {
+  margin: var(--space-1) 0 0 22px; /* 图标 14px + 间距 8px，与节点名对齐 */
+  padding: var(--space-2);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--text-dim);
+  min-width: 0;
+}
+
+/* 失败步骤的错误信息：节点下方整行展示，允许换行（完整内容悬停 title 可见） */
+.step-error-msg {
+  margin: var(--space-1) 0 0 22px;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
 /* 结果卡片：图表 / 表格 */
 .result-card {
   background: var(--surface);
@@ -319,24 +417,6 @@ table.data tbody tr:hover { background: oklch(97% 0.008 250); }
 .table-note {
   padding: 7px var(--space-4) var(--space-3);
   font-size: var(--text-xs);
-  color: var(--text-dim);
-}
-
-/* 原始数据（raw/表格）折叠展示 */
-.raw-block summary {
-  cursor: pointer;
-  padding: 8px var(--space-4) 4px;
-  font-size: var(--text-xs);
-  color: var(--text-dim);
-  user-select: none;
-}
-.raw-block pre {
-  margin: 0;
-  padding: 0 var(--space-4) var(--space-3);
-  font-size: var(--text-xs);
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-all;
   color: var(--text-dim);
 }
 

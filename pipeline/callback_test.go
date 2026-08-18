@@ -151,3 +151,70 @@ func TestNewCallbackLoggerOnError(t *testing.T) {
 		}
 	}
 }
+
+// recordingSink 记录收到的 progress 事件，供进度转发测试断言。
+type recordingSink struct {
+	events []ProgressEvent
+}
+
+func (s *recordingSink) Emit(ev ProgressEvent) { s.events = append(s.events, ev) }
+
+// TestProgressHandlerEmitOnStartEnd 验证注入 sink 后对观察节点发送 start/end 事件：
+// start 事件耗时为 0，end 事件携带节点耗时与输出摘要（含 sql 键）。
+func TestProgressHandlerEmitOnStartEnd(t *testing.T) {
+	sink := &recordingSink{}
+	handler := NewProgressHandler()
+
+	info := &callbacks.RunInfo{Name: "nl2sql"}
+	ctx := WithProgressSink(context.Background(), sink)
+	ctx = handler.OnStart(ctx, info, nil)
+	handler.OnEnd(ctx, info, &nodes.State{SQL: nodes.ScriptQuery{SQL: "SELECT 1"}, Reason: "test", SqlAttempts: 1})
+
+	if len(sink.events) != 2 {
+		t.Fatalf("events count = %d, want 2: %+v", len(sink.events), sink.events)
+	}
+	if first := sink.events[0]; first.Node != "nl2sql" || first.Phase != "start" || first.DurationMS != 0 {
+		t.Errorf("start event = %+v, want node=nl2sql phase=start duration=0", first)
+	}
+	second := sink.events[1]
+	if second.Node != "nl2sql" || second.Phase != "end" {
+		t.Errorf("end event = %+v, want node=nl2sql phase=end", second)
+	}
+	summary, ok := second.Summary.(map[string]any)
+	if !ok {
+		t.Fatalf("end summary type = %T, want map[string]any", second.Summary)
+	}
+	if _, ok := summary["sql"]; !ok {
+		t.Errorf("end summary should contain sql key, got %v", summary)
+	}
+}
+
+// TestProgressHandlerSilentWithoutSink 验证未注入 sink 时 handler 完全静默：
+// 不产生事件也不 panic。
+func TestProgressHandlerSilentWithoutSink(t *testing.T) {
+	sink := &recordingSink{}
+	handler := NewProgressHandler()
+
+	info := &callbacks.RunInfo{Name: "nl2sql"}
+	ctx := handler.OnStart(context.Background(), info, nil)
+	handler.OnEnd(ctx, info, &nodes.State{SQL: nodes.ScriptQuery{SQL: "SELECT 1"}})
+	handler.OnError(ctx, info, context.DeadlineExceeded)
+
+	if len(sink.events) != 0 {
+		t.Errorf("events = %+v, want none", sink.events)
+	}
+}
+
+// TestProgressHandlerUnobservedNode 验证非观察节点即使有 sink 也不产生事件。
+func TestProgressHandlerUnobservedNode(t *testing.T) {
+	sink := &recordingSink{}
+	handler := NewProgressHandler()
+
+	info := &callbacks.RunInfo{Name: "unknown_node"}
+	ctx := handler.OnStart(WithProgressSink(context.Background(), sink), info, nil)
+	handler.OnEnd(ctx, info, nil)
+
+	if len(sink.events) != 0 {
+		t.Errorf("events = %+v, want none for unobserved node", sink.events)
+	}
+}
