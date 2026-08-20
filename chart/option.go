@@ -24,17 +24,26 @@ const (
 	TypeRadar = "radar"
 	// TypeArea 面积图。
 	TypeArea = "area"
+	// TypeGauge 仪表盘。
+	TypeGauge = "gauge"
+	// TypeCandlestick K 线图。
+	TypeCandlestick = "candlestick"
+	// TypeBoxplot 箱线图。
+	TypeBoxplot = "boxplot"
 )
 
 // validTypes 记录所有受支持的图表类型。
 var validTypes = map[string]bool{
-	TypeBar:     true,
-	TypeLine:    true,
-	TypePie:     true,
-	TypeScatter: true,
-	TypeFunnel:  true,
-	TypeRadar:   true,
-	TypeArea:    true,
+	TypeBar:         true,
+	TypeLine:        true,
+	TypePie:         true,
+	TypeScatter:     true,
+	TypeFunnel:      true,
+	TypeRadar:       true,
+	TypeArea:        true,
+	TypeGauge:       true,
+	TypeCandlestick: true,
+	TypeBoxplot:     true,
 }
 
 // requiredFields 是所有合法 option 必须包含的字段。
@@ -45,11 +54,12 @@ var axisLessTypes = map[string]bool{
 	TypePie:    true,
 	TypeFunnel: true,
 	TypeRadar:  true,
+	TypeGauge:  true,
 }
 
 // Validate 校验 option 的完整性：必需字段是否存在、图表类型是否受支持，
 // 以及 title/xAxis/yAxis/series 各字段的取值是否合法。
-// 饼图/漏斗图/雷达图等无轴类型可省略 xAxis/yAxis；其余类型必须包含，
+// 饼图/漏斗图/雷达图/仪表盘等无轴类型可省略 xAxis/yAxis；其余类型必须包含，
 // 且任一类型显式提供坐标轴时其取值仍需合法。
 func (o EChartsOption) Validate() error {
 	if o == nil {
@@ -67,7 +77,7 @@ func (o EChartsOption) Validate() error {
 		return errors.New("option field \"type\" must be a string")
 	}
 	if !validTypes[chartType] {
-		return fmt.Errorf("option field \"type\" %q is not supported (valid: bar/line/pie/scatter/funnel/radar/area)", chartType)
+		return fmt.Errorf("option field \"type\" %q is not supported (valid: bar/line/pie/scatter/funnel/radar/area/gauge/candlestick/boxplot)", chartType)
 	}
 
 	if err := validateTitle(o["title"]); err != nil {
@@ -144,4 +154,23 @@ func validateSeries(v any) error {
 		return errors.New("option field \"series\" must not be empty")
 	}
 	return nil
+}
+
+// NormalizeLegend 归一化图例位置：将已有图例固定到底部，避免图例置于
+// 顶部时遮挡图表主体；option 未配置图例或图例不是对象时不做改动。
+func (o EChartsOption) NormalizeLegend() {
+	leg, ok := o["legend"]
+	if !ok {
+		return
+	}
+	l, ok := leg.(map[string]any)
+	if !ok {
+		return
+	}
+	delete(l, "top")
+	delete(l, "left")
+	delete(l, "right")
+	delete(l, "x")
+	delete(l, "y")
+	l["bottom"] = 0
 }

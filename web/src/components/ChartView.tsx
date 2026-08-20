@@ -14,6 +14,8 @@ const TYPE_LABEL: Record<string, string> = {
   funnel: '漏斗图',
   radar: '雷达图',
   gauge: '仪表盘',
+  candlestick: 'K线图',
+  boxplot: '箱线图',
   heatmap: '热力图',
 };
 

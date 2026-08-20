@@ -31,16 +31,23 @@ const optionGenSystemPrompt = `你是数据可视化专家。请根据给定的�
 - 结果是单个数值或极简键值对（如总额、平均、相关系数）→ "raw"
 
 当 display="chart" 时，option 必须包含以下必填字段：
-- "type"：取值为 "bar"、"line"、"pie"、"scatter"、"funnel"、"radar"、"area" 之一
+- "type"：取值为 "bar"、"line"、"pie"、"scatter"、"funnel"、"radar"、"area"、"gauge"、"candlestick"、"boxplot" 之一
 - "title"：对象，形如 {"text": "图表标题"}；请根据用户请求提炼简洁的标题
 - "series"：非空的序列对象数组，每个对象需包含 "name"、"type" 与 "data"
 - "legend"：图例对象，建议始终提供；多系列图表（多个 series 或 pie/funnel 等）必须配置，其 "data" 应列出各序列的 "name"（饼图列出各扇区名称），并放在合理位置（坐标轴图顶部、饼图底部），便于识别各数据项
 
-bar/line/scatter/area 还需包含：
+bar/line/scatter/area/candlestick/boxplot 还需包含：
 - "xAxis"：非空的对象或数组，描述 X 轴
 - "yAxis"：非空的对象或数组，描述 Y 轴
 
-pie/funnel/radar 无需坐标轴，可省略 xAxis/yAxis。请根据数据形态与用户请求选择合适的图表类型。只输出 JSON 对象本身，不要使用 markdown 代码块，不要附带任何解释。`
+pie/funnel/radar/gauge 无需坐标轴，可省略 xAxis/yAxis。
+
+新增类型的 series.data 形态：
+- gauge：[{"name": "指标名", "value": 数值}]，单值仪表盘
+- candlestick：[[开盘, 收盘, 最低, 最高]]，按 X 轴顺序排列的 OHLC 数组
+- boxplot：[[最小, 下四分位, 中位数, 上四分位, 最大]]，按 X 轴顺序排列的五数数组
+
+请根据数据形态与用户请求选择合适的图表类型。只输出 JSON 对象本身，不要使用 markdown 代码块，不要附带任何解释。`
 
 // OptionGenResult 是图表生成节点的联合输出：Display 标明呈现形式
 // （chart/table/raw），Option 仅当 Display=chart 时非空。
@@ -90,10 +97,10 @@ func (n *OptionGenNode) Invoke(ctx context.Context, st *State) (*OptionGenResult
 		// 重试时把上次被拒的原因作为补充消息告知模型，引导其修正输出。
 		if lastErr != nil {
 			msgs = append(append([]*schema.Message{}, messages...), schema.UserMessage(fmt.Sprintf(
-				"上一次的输出被拒绝：%v。请只输出一个合法的 JSON 对象 {\"display\": \"chart\" 或 \"table\" 或 \"raw\", \"option\": {...}}。display=chart 时 option 必须包含 type/title/series 字段，bar/line/scatter/area 需包含 xAxis/yAxis，pie/funnel/radar 可省略坐标轴。", lastErr)))
+				"上一次的输出被拒绝：%v。请只输出一个合法的 JSON 对象 {\"display\": \"chart\" 或 \"table\" 或 \"raw\", \"option\": {...}}。display=chart 时 option 必须包含 type/title/series 字段，bar/line/scatter/area/candlestick/boxplot 需包含 xAxis/yAxis，pie/funnel/radar/gauge 可省略坐标轴。", lastErr)))
 		}
 
-		logLLM("option_gen", "request",
+		logLLM(ctx, "option_gen", "request",
 			slog.Int("message_count", len(msgs)),
 			slog.String("user_request", st.NL),
 			slog.Int("history", len(st.History)),
@@ -103,7 +110,7 @@ func (n *OptionGenNode) Invoke(ctx context.Context, st *State) (*OptionGenResult
 
 		msg, err := n.cm.Generate(ctx, msgs, model.WithTemperature(float32(n.cfg.Model.Temperature)))
 		if err != nil {
-			logLLM("option_gen", "error", slog.String("error", err.Error()))
+			logLLM(ctx, "option_gen", "error", slog.String("error", err.Error()))
 			return nil, fmt.Errorf("option_gen: generate: %w", err)
 		}
 
@@ -111,7 +118,7 @@ func (n *OptionGenNode) Invoke(ctx context.Context, st *State) (*OptionGenResult
 		// option JSON：把整体解析为 ECharts option，呈现形式回退默认 chart。
 		var out optionGenResult
 		if err := json.Unmarshal([]byte(extractJSON(msg.Content)), &out); err != nil {
-			logLLM("option_gen", "response_invalid", slog.String("raw", msg.Content), slog.String("error", err.Error()))
+			logLLM(ctx, "option_gen", "response_invalid", slog.String("raw", msg.Content), slog.String("error", err.Error()))
 			return nil, fmt.Errorf("option_gen: parse model output as JSON: %w", err)
 		}
 		out.Display = strings.ToLower(strings.TrimSpace(out.Display))
@@ -125,7 +132,7 @@ func (n *OptionGenNode) Invoke(ctx context.Context, st *State) (*OptionGenResult
 			// display 缺失且无 option 字段：兼容旧版纯 option JSON 输出。
 			var opt chart.EChartsOption
 			if err := json.Unmarshal([]byte(extractJSON(msg.Content)), &opt); err != nil {
-				logLLM("option_gen", "response_invalid", slog.String("raw", msg.Content), slog.String("error", err.Error()))
+				logLLM(ctx, "option_gen", "response_invalid", slog.String("raw", msg.Content), slog.String("error", err.Error()))
 				return nil, fmt.Errorf("option_gen: parse model output as ECharts option: %w", err)
 			}
 			out.Display = PresentChart
@@ -135,7 +142,7 @@ func (n *OptionGenNode) Invoke(ctx context.Context, st *State) (*OptionGenResult
 		// 用户显式要求图表时禁止降级为 table/raw（硬约束），本次尝试视为失败
 		// 触发重试，引导模型重新生成图表。
 		if explicitPresent(st.NL) == PresentChart && out.Display != PresentChart {
-			logLLM("option_gen", "response_invalid",
+			logLLM(ctx, "option_gen", "response_invalid",
 				slog.String("raw", msg.Content),
 				slog.String("error", "user explicitly requires a chart but display is "+out.Display),
 			)
@@ -145,16 +152,18 @@ func (n *OptionGenNode) Invoke(ctx context.Context, st *State) (*OptionGenResult
 		// display=chart 时要求 option 存在且通过合法性校验。
 		if out.Display == PresentChart {
 			if out.Option == nil {
-				logLLM("option_gen", "response_invalid", slog.String("raw", msg.Content), slog.String("error", "display=chart but option missing"))
+				logLLM(ctx, "option_gen", "response_invalid", slog.String("raw", msg.Content), slog.String("error", "display=chart but option missing"))
 				return nil, fmt.Errorf("option_gen: display=chart but option is missing")
 			}
 			if err := out.Option.Validate(); err != nil {
-				logLLM("option_gen", "response_invalid", slog.String("raw", msg.Content), slog.String("error", err.Error()))
+				logLLM(ctx, "option_gen", "response_invalid", slog.String("raw", msg.Content), slog.String("error", err.Error()))
 				return nil, fmt.Errorf("option_gen: generated option is invalid: %w", err)
 			}
+			// 校验通过后把图例固定到底部，避免模型生成在顶部遮挡图表主体。
+			out.Option.NormalizeLegend()
 		}
 
-		logLLM("option_gen", "response",
+		logLLM(ctx, "option_gen", "response",
 			slog.String("raw", msg.Content),
 			slog.String("display", out.Display),
 		)
