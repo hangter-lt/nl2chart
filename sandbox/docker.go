@@ -132,7 +132,7 @@ func (s *DockerSandbox) Execute(ctx context.Context, script string, data []byte)
 	execCtx, execCancel := context.WithTimeout(ctx, s.timeout)
 	defer execCancel()
 
-	slog.Info("docker run",
+	slog.InfoContext(ctx, "docker run",
 		slog.String("category", logging.CategorySession),
 		slog.String("cmd", "docker "+strings.Join(maskSensitiveArgs(runArgs), " ")),
 		slog.String("container", containerName),
@@ -164,7 +164,7 @@ func (s *DockerSandbox) Execute(ctx context.Context, script string, data []byte)
 	if runErr != nil {
 		if execCtxErr := execCtx.Err(); execCtxErr != nil {
 			stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
-			slog.Info("docker stop",
+			slog.InfoContext(ctx, "docker stop",
 				slog.String("category", logging.CategorySession),
 				slog.String("cmd", "docker stop "+containerName),
 			)
