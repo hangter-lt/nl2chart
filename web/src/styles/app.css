@@ -353,10 +353,16 @@
   border-radius: var(--radius-sm);
   font-size: var(--text-xs);
   line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-all;
   color: var(--text-dim);
   min-width: 0;
+  max-height: 15em;
+  overflow: auto;
+}
+
+/* 详情内的代码块：长 SQL / 脚本 / JSON 换行展示，避免横向滚动条 */
+.step-summary .md pre {
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 
 /* 失败步骤的错误信息：节点下方整行展示，允许换行（完整内容悬停 title 可见） */

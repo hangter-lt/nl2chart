@@ -5,9 +5,9 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   plugins: [react()],
   server: {
-    // 开发模式代理到 Go 后端（B4 HTTP API 服务，端口 8080）
+    // 开发模式代理到 Go 后端（B4 HTTP API 服务，端口 8081）
     proxy: {
-      '/api': 'http://localhost:8080',
+      '/api': 'http://localhost:8081',
     },
   },
   build: {
