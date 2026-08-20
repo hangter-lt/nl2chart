@@ -69,7 +69,7 @@ func (e *llmTableEnricher) EnrichTables(ctx context.Context, tables []*datasourc
 		return nil
 	}
 
-	slog.Info("table enricher: generating descriptions",
+	slog.InfoContext(ctx, "table enricher: generating descriptions",
 		slog.Int("tables", len(pending)))
 
 	// 并行生成，限制并发度为 3
@@ -91,7 +91,7 @@ func (e *llmTableEnricher) EnrichTables(ctx context.Context, tables []*datasourc
 
 			desc, err := e.generateDescription(ctx, table)
 			if err != nil {
-				slog.Warn("table enricher: generate description failed",
+				slog.WarnContext(ctx, "table enricher: generate description failed",
 					slog.String("table", table.Schema+"."+table.Name),
 					slog.Any("err", err))
 				mu.Lock()
@@ -125,7 +125,7 @@ func (e *llmTableEnricher) generateDescription(ctx context.Context, t *datasourc
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	logLLM("table_enricher", "request",
+	logLLM(ctx, "table_enricher", "request",
 		slog.String("table", t.Schema+"."+t.Name),
 		slog.Int("message_count", len(messages)),
 		slog.String("messages", messagesJSON(messages)),
@@ -133,14 +133,14 @@ func (e *llmTableEnricher) generateDescription(ctx context.Context, t *datasourc
 
 	msg, err := e.cm.Generate(ctx, messages, model.WithTemperature(float32(e.cfg.Model.Temperature)))
 	if err != nil {
-		logLLM("table_enricher", "error",
+		logLLM(ctx, "table_enricher", "error",
 			slog.String("table", t.Schema+"."+t.Name),
 			slog.String("error", err.Error()),
 		)
 		return "", fmt.Errorf("generate description for %s.%s: %w", t.Schema, t.Name, err)
 	}
 
-	logLLM("table_enricher", "response",
+	logLLM(ctx, "table_enricher", "response",
 		slog.String("table", t.Schema+"."+t.Name),
 		slog.String("raw", msg.Content),
 	)

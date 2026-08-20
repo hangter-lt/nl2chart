@@ -124,7 +124,7 @@ func (n *Nl2SqlNode) Invoke(ctx context.Context, st *State) (*State, error) {
 			msgs = append(append([]*schema.Message{}, baseMessages...), schema.UserMessage(retryHint))
 		}
 
-		logLLM("nl2sql", "request",
+		logLLM(ctx, "nl2sql", "request",
 			slog.Int("message_count", len(msgs)),
 			slog.String("user_request", st.NL),
 			slog.Int("history", len(st.History)),
@@ -134,7 +134,7 @@ func (n *Nl2SqlNode) Invoke(ctx context.Context, st *State) (*State, error) {
 
 		msg, err := n.cm.Generate(ctx, msgs, model.WithTemperature(float32(n.cfg.Model.Temperature)))
 		if err != nil {
-			logLLM("nl2sql", "error", slog.String("error", err.Error()))
+			logLLM(ctx, "nl2sql", "error", slog.String("error", err.Error()))
 			return nil, fmt.Errorf("nl2sql: generate: %w", err)
 		}
 
@@ -142,7 +142,7 @@ func (n *Nl2SqlNode) Invoke(ctx context.Context, st *State) (*State, error) {
 		// SQL 必须是合法的只读查询；任一不满足都作为本次尝试失败触发重试。
 		var out nl2sqlResult
 		if err := json.Unmarshal([]byte(extractJSON(msg.Content)), &out); err != nil {
-			logLLM("nl2sql", "response_invalid", slog.String("raw", msg.Content), slog.String("error", err.Error()))
+			logLLM(ctx, "nl2sql", "response_invalid", slog.String("raw", msg.Content), slog.String("error", err.Error()))
 			return nil, fmt.Errorf("nl2sql: parse model output as JSON: %w", err)
 		}
 		if strings.TrimSpace(out.DataSource) == "" {
@@ -158,7 +158,7 @@ func (n *Nl2SqlNode) Invoke(ctx context.Context, st *State) (*State, error) {
 			return nil, fmt.Errorf("nl2sql: generated sql is invalid: %w", err)
 		}
 
-		logLLM("nl2sql", "response",
+		logLLM(ctx, "nl2sql", "response",
 			slog.String("raw", msg.Content),
 			slog.String("sql", out.SQL),
 			slog.String("reason", truncate(out.Reason, 300)),
@@ -192,7 +192,7 @@ func (n *Nl2SqlNode) Invoke(ctx context.Context, st *State) (*State, error) {
 		if ferr != nil {
 			return nil, fmt.Errorf("nl2sql: format fallback template: %w", ferr)
 		}
-		slog.Info("nl2sql: candidate tables fallback, retrying with full metadata",
+		slog.InfoContext(ctx, "nl2sql: candidate tables fallback, retrying with full metadata",
 			slog.String("sql", out.SQL),
 			slog.Int("candidate_tables", len(st.CandidateTables)),
 		)

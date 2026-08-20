@@ -41,7 +41,7 @@ func (n *ExecuteNode) Invoke(ctx context.Context, st *State) (*State, error) {
 
 	// 执行前二次校验，防止非查询类 SQL（如 DDL/DML）被下发到数据源。
 	if err := datasource.ValidateSQL(st.SQL.SQL); err != nil {
-		logSQL("execute", "validate_rejected", slog.LevelWarn,
+		logSQL(ctx, "execute", "validate_rejected", slog.LevelWarn,
 			slog.String("data_source", st.SQL.DataSource),
 			slog.String("sql", st.SQL.SQL),
 			slog.String("error", err.Error()),
@@ -53,7 +53,7 @@ func (n *ExecuteNode) Invoke(ctx context.Context, st *State) (*State, error) {
 
 	result, err := source.Exec.Query(ctx, st.SQL.SQL)
 	if err != nil {
-		logSQL("execute", "error", slog.LevelError,
+		logSQL(ctx, "execute", "error", slog.LevelError,
 			slog.String("data_source", st.SQL.DataSource),
 			slog.String("sql", st.SQL.SQL),
 			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
@@ -62,7 +62,7 @@ func (n *ExecuteNode) Invoke(ctx context.Context, st *State) (*State, error) {
 		return nil, fmt.Errorf("execute: query: %w", err)
 	}
 
-	logSQL("execute", "done", slog.LevelInfo,
+	logSQL(ctx, "execute", "done", slog.LevelInfo,
 		slog.String("data_source", st.SQL.DataSource),
 		slog.String("sql", st.SQL.SQL),
 		slog.Int64("duration_ms", time.Since(start).Milliseconds()),

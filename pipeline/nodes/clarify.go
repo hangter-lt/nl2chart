@@ -82,7 +82,7 @@ func (n *ClarifyNode) Invoke(ctx context.Context, st *State) (*State, error) {
 	}
 	msgs := buildClarifyMessages(st, manifests)
 
-	logLLM("clarify", "request",
+	logLLM(ctx, "clarify", "request",
 		slog.Int("message_count", len(msgs)),
 		slog.String("user_request", st.NL),
 		slog.Int("history", len(st.History)),
@@ -92,7 +92,7 @@ func (n *ClarifyNode) Invoke(ctx context.Context, st *State) (*State, error) {
 
 	msg, err := n.cm.Generate(ctx, msgs, model.WithTemperature(float32(n.cfg.Model.Temperature)))
 	if err != nil {
-		logLLM("clarify", "error", slog.String("error", err.Error()))
+		logLLM(ctx, "clarify", "error", slog.String("error", err.Error()))
 		return nil, fmt.Errorf("clarify: generate: %w", err)
 	}
 
@@ -107,7 +107,7 @@ func (n *ClarifyNode) Invoke(ctx context.Context, st *State) (*State, error) {
 		return nil, errors.New("clarify: model returned clear=false without any questions")
 	}
 
-	logLLM("clarify", "response",
+	logLLM(ctx, "clarify", "response",
 		slog.String("raw", msg.Content),
 		slog.Bool("clear", out.Clear),
 		slog.Int("questions", len(out.Questions)),

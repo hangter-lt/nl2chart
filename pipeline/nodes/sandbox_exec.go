@@ -41,7 +41,7 @@ func (n *SandboxExecNode) Invoke(ctx context.Context, st *State) (*State, error)
 	start := time.Now()
 	result, err := n.exec.Execute(ctx, st.Script, st.ScriptInputData)
 	if err != nil {
-		slog.Info("sandbox exec",
+		slog.InfoContext(ctx, "sandbox exec",
 			slog.String("category", logging.CategorySession),
 			slog.String("node", "sandbox_exec"),
 			slog.String("phase", "error"),
@@ -50,7 +50,7 @@ func (n *SandboxExecNode) Invoke(ctx context.Context, st *State) (*State, error)
 		return nil, fmt.Errorf("sandbox_exec: execute script: %w", err)
 	}
 
-	slog.Info("sandbox exec",
+	slog.InfoContext(ctx, "sandbox exec",
 		slog.String("category", logging.CategorySession),
 		slog.String("node", "sandbox_exec"),
 		slog.Int64("duration_ms", time.Since(start).Milliseconds()),

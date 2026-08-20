@@ -148,7 +148,7 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 		for _, qa := range q.History {
 			history = append(history, nodes.QA{Question: qa.Question, Answer: qa.Answer})
 		}
-		slog.Info("session request",
+		slog.InfoContext(ctx, "session request",
 			slog.String("category", logging.CategorySession),
 			slog.String("node", "to_state"),
 			slog.String("nl", q.NL),
@@ -162,7 +162,7 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 		if _, err := clarify.Invoke(ctx, st); err != nil {
 			return nil, err
 		}
-		slog.Info("session clarify",
+		slog.InfoContext(ctx, "session clarify",
 			slog.String("category", logging.CategorySession),
 			slog.String("node", "clarify"),
 			slog.Bool("clear", st.Clear),
@@ -177,7 +177,7 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 		if _, err := router.Invoke(ctx, st); err != nil {
 			return nil, err
 		}
-		slog.Info("session router",
+		slog.InfoContext(ctx, "session router",
 			slog.String("category", logging.CategorySession),
 			slog.String("node", "router"),
 			slog.String("mode", st.Mode),
@@ -222,7 +222,7 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 
 	// 澄清出口：把 clarify 产出的问题列表包装为澄清类型的输出。
 	toClarification := compose.InvokableLambda(func(ctx context.Context, st *nodes.State) (*PipelineOutput, error) {
-		slog.Info("session clarification",
+		slog.InfoContext(ctx, "session clarification",
 			slog.String("category", logging.CategorySession),
 			slog.String("node", "to_clarification"),
 			slog.Any("questions", st.Questions),
@@ -235,7 +235,7 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 		if _, err := nl2sql.Invoke(ctx, st); err != nil {
 			return nil, err
 		}
-		slog.Info("session nl2sql",
+		slog.InfoContext(ctx, "session nl2sql",
 			slog.String("category", logging.CategorySession),
 			slog.String("node", "nl2sql"),
 			slog.String("data_source", st.SQL.DataSource),
@@ -253,7 +253,7 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 		if _, err := execute.Invoke(ctx, st); err != nil {
 			return nil, err
 		}
-		slog.Info("session execute",
+		slog.InfoContext(ctx, "session execute",
 			slog.String("category", logging.CategorySession),
 			slog.String("node", "execute"),
 			slog.Int("rows", len(st.Result.Rows)),
@@ -269,7 +269,7 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 		if _, err := genQueries.Invoke(ctx, st); err != nil {
 			return nil, err
 		}
-		slog.Info("session gen_queries",
+		slog.InfoContext(ctx, "session gen_queries",
 			slog.String("category", logging.CategorySession),
 			slog.String("node", "gen_queries"),
 			slog.String("script_reason", st.ScriptReason),
@@ -285,7 +285,7 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 		if _, err := fetchData.Invoke(ctx, st); err != nil {
 			return nil, err
 		}
-		slog.Info("session fetch_data",
+		slog.InfoContext(ctx, "session fetch_data",
 			slog.String("category", logging.CategorySession),
 			slog.String("node", "fetch_data"),
 			slog.Int("queries", len(st.ScriptQueries)),
@@ -300,7 +300,7 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 		if _, err := genAnalysis.Invoke(ctx, st); err != nil {
 			return nil, err
 		}
-		slog.Info("session gen_analysis",
+		slog.InfoContext(ctx, "session gen_analysis",
 			slog.String("category", logging.CategorySession),
 			slog.String("node", "gen_analysis"),
 			slog.String("script_reason", st.ScriptReason),
@@ -319,7 +319,7 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 		if _, err := sandboxExec.Invoke(ctx, st); err != nil {
 			return nil, err
 		}
-		slog.Info("session sandbox_exec",
+		slog.InfoContext(ctx, "session sandbox_exec",
 			slog.String("category", logging.CategorySession),
 			slog.String("node", "sandbox_exec"),
 			slog.String("script_file", st.ScriptFile),
@@ -338,7 +338,7 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 		}
 		switch res.Display {
 		case nodes.PresentTable:
-			slog.Info("session output",
+			slog.InfoContext(ctx, "session output",
 				slog.String("category", logging.CategorySession),
 				slog.String("node", "option_gen"),
 				slog.String("kind", string(OutputTable)),
@@ -347,7 +347,7 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 			)
 			return &PipelineOutput{Kind: OutputTable, Table: buildTableData(st.Result)}, nil
 		case nodes.PresentRaw:
-			slog.Info("session output",
+			slog.InfoContext(ctx, "session output",
 				slog.String("category", logging.CategorySession),
 				slog.String("node", "option_gen"),
 				slog.String("kind", string(OutputRaw)),
@@ -355,7 +355,7 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 			)
 			return &PipelineOutput{Kind: OutputRaw, Raw: buildRaw(st.Result)}, nil
 		default:
-			slog.Info("session output",
+			slog.InfoContext(ctx, "session output",
 				slog.String("category", logging.CategorySession),
 				slog.String("node", "option_gen"),
 				slog.String("kind", string(OutputOption)),
@@ -369,7 +369,7 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 
 	// to_table：把查询结果确定性组装为表格输出（零 LLM 调用）。
 	toTableLambda := compose.InvokableLambda(func(ctx context.Context, st *nodes.State) (*PipelineOutput, error) {
-		slog.Info("session output",
+		slog.InfoContext(ctx, "session output",
 			slog.String("category", logging.CategorySession),
 			slog.String("node", "to_table"),
 			slog.String("kind", string(OutputTable)),
@@ -381,7 +381,7 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 
 	// to_raw：把查询结果提取为直接结果输出（零 LLM 调用）。
 	toRawLambda := compose.InvokableLambda(func(ctx context.Context, st *nodes.State) (*PipelineOutput, error) {
-		slog.Info("session output",
+		slog.InfoContext(ctx, "session output",
 			slog.String("category", logging.CategorySession),
 			slog.String("node", "to_raw"),
 			slog.String("kind", string(OutputRaw)),
@@ -540,7 +540,7 @@ func buildMetaCacheSet(ctx context.Context, cfg *config.Config, registry *dataso
 	var enricher datasource.TableEnricher
 	enricherInstance, err := nodes.NewTableEnricher(ctx, cfg)
 	if err != nil {
-		slog.Warn("pipeline: create table enricher failed, continuing without descriptions",
+		slog.WarnContext(ctx, "pipeline: create table enricher failed, continuing without descriptions",
 			slog.Any("err", err))
 	} else {
 		enricher = enricherInstance

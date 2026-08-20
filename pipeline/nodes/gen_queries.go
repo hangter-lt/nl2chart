@@ -118,7 +118,7 @@ func (n *GenQueriesNode) Invoke(ctx context.Context, st *State) (*State, error) 
 			msgs = append(append([]*schema.Message{}, baseMessages...), schema.UserMessage(retryHint))
 		}
 
-		logLLM("gen_queries", "request",
+		logLLM(ctx, "gen_queries", "request",
 			slog.Int("message_count", len(msgs)),
 			slog.String("user_request", st.NL),
 			slog.Int("history", len(st.History)),
@@ -128,14 +128,14 @@ func (n *GenQueriesNode) Invoke(ctx context.Context, st *State) (*State, error) 
 
 		msg, err := n.cm.Generate(ctx, msgs, model.WithTemperature(float32(n.cfg.Model.Temperature)))
 		if err != nil {
-			logLLM("gen_queries", "error", slog.String("error", err.Error()))
+			logLLM(ctx, "gen_queries", "error", slog.String("error", err.Error()))
 			return nil, fmt.Errorf("gen_queries: generate: %w", err)
 		}
 
 		// 解析并校验结构化输出：JSON 可解析、queries 非空且均为 SELECT。
 		var out genQueriesResult
 		if err := json.Unmarshal([]byte(extractJSON(msg.Content)), &out); err != nil {
-			logLLM("gen_queries", "response_invalid", slog.String("raw", msg.Content), slog.String("error", err.Error()))
+			logLLM(ctx, "gen_queries", "response_invalid", slog.String("raw", msg.Content), slog.String("error", err.Error()))
 			return nil, fmt.Errorf("gen_queries: parse model output as JSON: %w", err)
 		}
 		if strings.TrimSpace(out.Reason) == "" {
@@ -145,7 +145,7 @@ func (n *GenQueriesNode) Invoke(ctx context.Context, st *State) (*State, error) 
 			return nil, fmt.Errorf("gen_queries: query validation failed: %w", err)
 		}
 
-		logLLM("gen_queries", "response",
+		logLLM(ctx, "gen_queries", "response",
 			slog.String("raw", msg.Content),
 			slog.String("reason", truncate(out.Reason, 300)),
 			slog.Int("queries", len(out.Queries)),

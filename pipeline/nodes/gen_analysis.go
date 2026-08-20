@@ -167,7 +167,7 @@ func (n *GenAnalysisNode) Invoke(ctx context.Context, st *State) (*State, error)
 			msgs = append(append([]*schema.Message{}, baseMessages...), schema.UserMessage(retryHint))
 		}
 
-		logLLM("gen_analysis", "request",
+		logLLM(ctx, "gen_analysis", "request",
 			slog.Int("message_count", len(msgs)),
 			slog.String("user_request", st.NL),
 			slog.Int("history", len(st.History)),
@@ -177,7 +177,7 @@ func (n *GenAnalysisNode) Invoke(ctx context.Context, st *State) (*State, error)
 
 		msg, err := n.cm.Generate(ctx, msgs, model.WithTemperature(float32(n.cfg.Model.Temperature)))
 		if err != nil {
-			logLLM("gen_analysis", "error", slog.String("error", err.Error()))
+			logLLM(ctx, "gen_analysis", "error", slog.String("error", err.Error()))
 			return nil, fmt.Errorf("gen_analysis: generate: %w", err)
 		}
 
@@ -185,7 +185,7 @@ func (n *GenAnalysisNode) Invoke(ctx context.Context, st *State) (*State, error)
 		// import 均属于标准库或白名单；任一不满足都触发重试。
 		var out genAnalysisResult
 		if err := json.Unmarshal([]byte(extractJSON(msg.Content)), &out); err != nil {
-			logLLM("gen_analysis", "response_invalid", slog.String("raw", msg.Content), slog.String("error", err.Error()))
+			logLLM(ctx, "gen_analysis", "response_invalid", slog.String("raw", msg.Content), slog.String("error", err.Error()))
 			return nil, fmt.Errorf("gen_analysis: parse model output as JSON: %w", err)
 		}
 		if strings.TrimSpace(out.Script) == "" {
@@ -198,7 +198,7 @@ func (n *GenAnalysisNode) Invoke(ctx context.Context, st *State) (*State, error)
 			return nil, fmt.Errorf("gen_analysis: import check failed: %w", err)
 		}
 
-		logLLM("gen_analysis", "response",
+		logLLM(ctx, "gen_analysis", "response",
 			slog.String("raw", msg.Content),
 			slog.String("reason", truncate(out.Reason, 300)),
 			slog.String("script", truncate(out.Script, 500)),

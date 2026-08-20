@@ -46,7 +46,7 @@ func (n *FetchDataNode) Invoke(ctx context.Context, st *State) (*State, error) {
 			return nil, fmt.Errorf("fetch_data: datasource not found: %s", q.DataSource)
 		}
 		if err := datasource.ValidateSQL(q.SQL); err != nil {
-			logSQL("fetch_data", "validate_rejected", slog.LevelWarn,
+			logSQL(ctx, "fetch_data", "validate_rejected", slog.LevelWarn,
 				slog.Int("index", i),
 				slog.String("data_source", q.DataSource),
 				slog.String("sql", q.SQL),
@@ -58,7 +58,7 @@ func (n *FetchDataNode) Invoke(ctx context.Context, st *State) (*State, error) {
 		start := time.Now()
 		result, err := source.Exec.Query(ctx, q.SQL)
 		if err != nil {
-			logSQL("fetch_data", "error", slog.LevelError,
+			logSQL(ctx, "fetch_data", "error", slog.LevelError,
 				slog.Int("index", i),
 				slog.String("data_source", q.DataSource),
 				slog.String("sql", q.SQL),
@@ -68,7 +68,7 @@ func (n *FetchDataNode) Invoke(ctx context.Context, st *State) (*State, error) {
 			return nil, fmt.Errorf("fetch_data: query at index %d: %w", i, err)
 		}
 
-		logSQL("fetch_data", "done", slog.LevelInfo,
+		logSQL(ctx, "fetch_data", "done", slog.LevelInfo,
 			slog.Int("index", i),
 			slog.String("data_source", q.DataSource),
 			slog.String("sql", q.SQL),

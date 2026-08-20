@@ -130,7 +130,7 @@ func (n *RouterNode) Invoke(ctx context.Context, st *State) (*State, error) {
 	manifests, err := n.loadManifests(ctx, st)
 	if err != nil {
 		// 元数据加载失败属致命错误，无法给出可靠分类：保守回退 sql 不阻断主链路。
-		logLLM("router", "fallback",
+		logLLM(ctx, "router", "fallback",
 			slog.String("reason", "manifest load failed"),
 			slog.String("error", err.Error()),
 		)
@@ -150,7 +150,7 @@ func (n *RouterNode) Invoke(ctx context.Context, st *State) (*State, error) {
 	})
 	if err != nil {
 		// 模板渲染失败同样视为致命错误：回退 sql 不阻断主链路。
-		logLLM("router", "fallback",
+		logLLM(ctx, "router", "fallback",
 			slog.String("reason", "format template failed"),
 			slog.String("error", err.Error()),
 		)
@@ -171,7 +171,7 @@ func (n *RouterNode) Invoke(ctx context.Context, st *State) (*State, error) {
 			msgs = append(append([]*schema.Message{}, baseMessages...), schema.UserMessage(retryHint))
 		}
 
-		logLLM("router", "request",
+		logLLM(ctx, "router", "request",
 			slog.Int("message_count", len(msgs)),
 			slog.String("user_request", st.NL),
 			slog.Int("history", len(st.History)),
@@ -181,21 +181,21 @@ func (n *RouterNode) Invoke(ctx context.Context, st *State) (*State, error) {
 
 		msg, err := n.cm.Generate(ctx, msgs, model.WithTemperature(float32(n.cfg.Model.Temperature)))
 		if err != nil {
-			logLLM("router", "error", slog.String("error", err.Error()))
+			logLLM(ctx, "router", "error", slog.String("error", err.Error()))
 			return nil, fmt.Errorf("router: generate: %w", err)
 		}
 
 		// 模型输出可能包裹 markdown 代码块，先用 extractJSON 提取后再解析。
 		var out routerResult
 		if err := json.Unmarshal([]byte(extractJSON(msg.Content)), &out); err != nil {
-			logLLM("router", "response_invalid", slog.String("raw", msg.Content), slog.String("error", err.Error()))
+			logLLM(ctx, "router", "response_invalid", slog.String("raw", msg.Content), slog.String("error", err.Error()))
 			return nil, fmt.Errorf("router: parse model output as JSON: %w", err)
 		}
 
 		// mode 做小写归一化后校验，越界视为本次尝试失败触发重试。
 		out.Mode = strings.ToLower(strings.TrimSpace(out.Mode))
 		if out.Mode != ModeSQL && out.Mode != ModePython {
-			logLLM("router", "response_invalid", slog.String("raw", msg.Content), slog.String("mode", out.Mode))
+			logLLM(ctx, "router", "response_invalid", slog.String("raw", msg.Content), slog.String("mode", out.Mode))
 			return nil, fmt.Errorf("router: invalid mode %q, want sql or python", out.Mode)
 		}
 
@@ -206,7 +206,7 @@ func (n *RouterNode) Invoke(ctx context.Context, st *State) (*State, error) {
 			out.Present = PresentChart
 		}
 
-		logLLM("router", "response",
+		logLLM(ctx, "router", "response",
 			slog.String("raw", msg.Content),
 			slog.String("mode", out.Mode),
 			slog.String("present", out.Present),
@@ -225,7 +225,7 @@ func (n *RouterNode) Invoke(ctx context.Context, st *State) (*State, error) {
 	if err != nil {
 		// 重试耗尽仍失败：按关键词规则兜底（命中复杂度关键词 → python，否则 → sql），
 		// 保证 Router 自身失败时主链路依然可用。
-		logLLM("router", "fallback",
+		logLLM(ctx, "router", "fallback",
 			slog.String("reason", "classification failed"),
 			slog.Int("attempts", attempts),
 			slog.String("error", err.Error()),
@@ -240,7 +240,7 @@ func (n *RouterNode) Invoke(ctx context.Context, st *State) (*State, error) {
 		return st, nil
 	}
 
-	logLLM("router", "done", slog.Int("attempts", attempts))
+	logLLM(ctx, "router", "done", slog.Int("attempts", attempts))
 	st.Mode = out.Mode
 	st.Present = out.Present
 	st.Reason = out.Reason
