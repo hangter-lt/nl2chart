@@ -130,11 +130,13 @@ func (r *AgentRunner) Run(ctx context.Context, history []*schema.Message, userCo
 				return newMessages, err
 			}
 		case schema.Tool:
-			if err := emitResult(msg, emit); err != nil {
+			// 先收集再回调：即使事件写失败（客户端断开/切换会话），
+			// 工具结果也已在 newMessages 中，持久化时不丢失；
+			// 同时保留原始 JSON Content，供下一轮工具上下文使用。
+			newMessages = append(newMessages, msg)
+			if err := emitResult(ctx, msg, emit); err != nil {
 				return newMessages, err
 			}
-			// 保留原始 JSON Content，供下一轮工具上下文使用
-			newMessages = append(newMessages, msg)
 		}
 	}
 
@@ -162,11 +164,11 @@ func diffText(prev, full string) string {
 
 // emitResult 解析工具消息内容并回调 result 事件：Kind 合法
 // （option/table/raw/clarification）时才回调；解析失败或 Kind 非法时仅记录
-// warn 日志（消息本身仍会被收集进输出 history）。
-func emitResult(msg *schema.Message, onEvent func(ChatEvent) error) error {
+// warn 日志（消息本身仍会被收集进输出 history）。ctx 用于日志关联会话。
+func emitResult(ctx context.Context, msg *schema.Message, onEvent func(ChatEvent) error) error {
 	var out pipeline.PipelineOutput
 	if err := json.Unmarshal([]byte(msg.Content), &out); err != nil {
-		slog.Warn("chat: parse tool output failed", "error", err)
+		slog.WarnContext(ctx, "chat: parse tool output failed", "error", err)
 		return nil
 	}
 
@@ -181,7 +183,7 @@ func emitResult(msg *schema.Message, onEvent func(ChatEvent) error) error {
 	case pipeline.OutputClarification:
 		ev.Questions = out.Questions
 	default:
-		slog.Warn("chat: unknown tool output kind", "kind", out.Kind)
+		slog.WarnContext(ctx, "chat: unknown tool output kind", "kind", out.Kind)
 		return nil
 	}
 	return onEvent(ev)
@@ -193,7 +195,9 @@ func emitResult(msg *schema.Message, onEvent func(ChatEvent) error) error {
 //   - tool：解析 Content 为 PipelineOutput，存 Kind 与结构化 Payload；
 //     保留 ToolCallID（OpenAI 兼容 API 要求 tool 消息携带）；
 //     解析失败时按 role=tool、content 原文存储。
-func messageFromSchema(m *schema.Message) Message {
+//
+// ctx 用于告警日志关联会话。
+func messageFromSchema(ctx context.Context, m *schema.Message) Message {
 	switch m.Role {
 	case schema.Assistant:
 		return Message{Role: "assistant", Content: m.Content, ToolCalls: m.ToolCalls}
@@ -201,7 +205,7 @@ func messageFromSchema(m *schema.Message) Message {
 		msg := Message{Role: "tool", Content: m.Content, ToolCallID: m.ToolCallID}
 		var out pipeline.PipelineOutput
 		if err := json.Unmarshal([]byte(m.Content), &out); err != nil {
-			slog.Warn("chat: persist tool message without kind (parse failed)", "error", err)
+			slog.WarnContext(ctx, "chat: persist tool message without kind (parse failed)", "error", err)
 			return msg
 		}
 		msg.Kind = string(out.Kind)
@@ -242,8 +246,9 @@ func schemaMessagesFromHistory(msgs []Message) []*schema.Message {
 }
 
 // logChatSession 记录 server 层会话内容日志（写入 session 类别文件）。
-func logChatSession(phase string, attrs ...any) {
-	slog.Info("server chat",
+// ctx 携带会话 ID 时日志自动附带 conversation_id。
+func logChatSession(ctx context.Context, phase string, attrs ...any) {
+	slog.Log(ctx, slog.LevelInfo, "server chat",
 		append([]any{slog.String("category", logging.CategorySession), slog.String("phase", phase)}, attrs...)...)
 }
 

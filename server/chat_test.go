@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -63,7 +64,7 @@ func TestEmitResultKinds(t *testing.T) {
 		Kind:   pipeline.OutputOption,
 		Option: &chart.EChartsOption{"type": "bar"},
 	})
-	if err := emitResult(optionMsg, col.onEvent); err != nil {
+	if err := emitResult(context.Background(), optionMsg, col.onEvent); err != nil {
 		t.Fatalf("emitResult(option): %v", err)
 	}
 	if len(col.events) != 1 || col.events[0].Type != EventResult || col.events[0].Kind != "option" {
@@ -78,7 +79,7 @@ func TestEmitResultKinds(t *testing.T) {
 		Kind:  pipeline.OutputTable,
 		Table: &pipeline.TableData{Columns: []string{"a"}, Rows: [][]any{{"x"}}},
 	})
-	if err := emitResult(tableMsg, col.onEvent); err != nil {
+	if err := emitResult(context.Background(), tableMsg, col.onEvent); err != nil {
 		t.Fatalf("emitResult(table): %v", err)
 	}
 	if len(col.events) != 2 || col.events[1].Type != EventResult || col.events[1].Kind != "table" {
@@ -90,7 +91,7 @@ func TestEmitResultKinds(t *testing.T) {
 
 	// raw：携带直接结果
 	rawMsg := toolMessage(t, pipeline.PipelineOutput{Kind: pipeline.OutputRaw, Raw: 42})
-	if err := emitResult(rawMsg, col.onEvent); err != nil {
+	if err := emitResult(context.Background(), rawMsg, col.onEvent); err != nil {
 		t.Fatalf("emitResult(raw): %v", err)
 	}
 	if len(col.events) != 3 || col.events[2].Type != EventResult || col.events[2].Kind != "raw" {
@@ -102,7 +103,7 @@ func TestEmitResultKinds(t *testing.T) {
 
 	// clarification：携带澄清问题列表
 	clrMsg := toolMessage(t, pipeline.PipelineOutput{Kind: pipeline.OutputClarification, Questions: []string{"q1", "q2"}})
-	if err := emitResult(clrMsg, col.onEvent); err != nil {
+	if err := emitResult(context.Background(), clrMsg, col.onEvent); err != nil {
 		t.Fatalf("emitResult(clarification): %v", err)
 	}
 	if len(col.events) != 4 || col.events[3].Type != EventResult || col.events[3].Kind != "clarification" {
@@ -119,13 +120,13 @@ func TestEmitResultInvalid(t *testing.T) {
 
 	// 非法 kind：不回调，仅记录日志
 	badKind := toolMessage(t, pipeline.PipelineOutput{Kind: "unknown-kind"})
-	if err := emitResult(badKind, col.onEvent); err != nil {
+	if err := emitResult(context.Background(), badKind, col.onEvent); err != nil {
 		t.Fatalf("emitResult(bad kind): %v", err)
 	}
 
 	// 无法解析的 JSON：不回调，仅记录日志
 	notJSON := &schema.Message{Role: schema.Tool, Content: "not a pipeline output"}
-	if err := emitResult(notJSON, col.onEvent); err != nil {
+	if err := emitResult(context.Background(), notJSON, col.onEvent); err != nil {
 		t.Fatalf("emitResult(not json): %v", err)
 	}
 
@@ -136,7 +137,7 @@ func TestEmitResultInvalid(t *testing.T) {
 
 // TestMessageFromSchemaAssistant 验证 assistant 消息持久化：Kind 留空、Content 原文
 func TestMessageFromSchemaAssistant(t *testing.T) {
-	m := messageFromSchema(&schema.Message{Role: schema.Assistant, Content: "图表已生成"})
+	m := messageFromSchema(context.Background(), &schema.Message{Role: schema.Assistant, Content: "图表已生成"})
 	if m.Role != "assistant" || m.Content != "图表已生成" {
 		t.Errorf("assistant message = %+v", m)
 	}
@@ -151,7 +152,7 @@ func TestMessageFromSchemaTool(t *testing.T) {
 		Kind:   pipeline.OutputOption,
 		Option: &chart.EChartsOption{"type": "bar", "series": []any{1, 2}},
 	})
-	m := messageFromSchema(msg)
+	m := messageFromSchema(context.Background(), msg)
 	if m.Role != "tool" || m.Kind != "option" {
 		t.Errorf("tool message = %+v, want role=tool kind=option", m)
 	}
@@ -169,7 +170,7 @@ func TestMessageFromSchemaTool(t *testing.T) {
 
 // TestMessageFromSchemaToolParseFailure 验证 tool 消息解析失败时按原文存储
 func TestMessageFromSchemaToolParseFailure(t *testing.T) {
-	m := messageFromSchema(&schema.Message{Role: schema.Tool, Content: "{broken"})
+	m := messageFromSchema(context.Background(), &schema.Message{Role: schema.Tool, Content: "{broken"})
 	if m.Role != "tool" || m.Content != "{broken" {
 		t.Errorf("parse-failed tool message = %+v", m)
 	}

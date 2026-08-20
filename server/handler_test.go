@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,9 @@ import (
 	"testing"
 
 	"github.com/cloudwego/eino/schema"
+
+	"nl2chart/chart"
+	"nl2chart/pipeline"
 )
 
 // fakeRunner 是 Runner 接口的测试替身：Run 按 preset 回调预设事件序列。
@@ -19,6 +23,8 @@ type fakeRunner struct {
 	preset []ChatEvent
 	// runErr 非 nil 时在回调完 preset 后返回该错误。
 	runErr error
+	// reply 非空时作为 Run 返回的新增消息；为空回退为单条 assistant 消息。
+	reply []*schema.Message
 	// lastContent 记录最后一次 Run 的 userContent。
 	lastContent string
 	// lastHistory 记录最后一次 Run 收到的历史消息。
@@ -45,6 +51,9 @@ func (f *fakeRunner) Run(_ context.Context, history []*schema.Message, userConte
 		if err := onEvent(ChatEvent{Type: EventError, Error: f.runErr.Error()}); err != nil {
 			return nil, err
 		}
+	}
+	if len(f.reply) > 0 {
+		return f.reply, f.runErr
 	}
 	// 返回一条 assistant 消息供 handler 持久化
 	return []*schema.Message{{Role: schema.Assistant, Content: "fake reply"}}, f.runErr
@@ -390,5 +399,125 @@ func assertErrorBody(t *testing.T, resp *http.Response) {
 	}
 	if body["error"] == "" {
 		t.Errorf("error body = %v, want non-empty error field", body)
+	}
+}
+
+// failingWriter 模拟 SSE 连接中途断开的 ResponseWriter：第 failFrom 次 Write 起报错。
+type failingWriter struct {
+	header   http.Header
+	writes   int
+	failFrom int
+}
+
+func (w *failingWriter) Header() http.Header { return w.header }
+func (w *failingWriter) WriteHeader(int)     {}
+
+func (w *failingWriter) Write(b []byte) (int, error) {
+	w.writes++
+	if w.writes > w.failFrom {
+		return 0, errors.New("client disconnected")
+	}
+	return len(b), nil
+}
+
+func (w *failingWriter) Flush() {}
+
+// TestChatDisconnectStillPersistsFull 验证客户端中途断开（SSE 写失败）时，
+// runner 仍完整执行，且消息与处理步骤完整持久化：结果、节点都不丢失。
+func TestChatDisconnectStillPersistsFull(t *testing.T) {
+	fake := &fakeRunner{
+		preset: []ChatEvent{
+			{Type: EventText, Content: "正在生成图表"},
+			{Type: EventProgress, Node: "nl2sql", Phase: "end", DurationMS: 800, Summary: map[string]any{"sql": "SELECT 1"}},
+			{Type: EventProgress, Node: "execute", Phase: "end", DurationMS: 200, Summary: map[string]any{"columns": []string{"a"}}},
+		},
+		reply: []*schema.Message{
+			{Role: schema.Assistant, Content: "图表已生成"},
+			toolMessage(t, pipeline.PipelineOutput{Kind: pipeline.OutputOption, Option: &chart.EChartsOption{"type": "bar"}}),
+		},
+	}
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	c, err := store.Create()
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/conversations/"+c.ID+"/chat", strings.NewReader(`{"content":"画图"}`))
+	req.SetPathValue("id", c.ID)
+	h := &Handler{store: store, runner: fake}
+	// 第二次 Write（第一条 SSE data 之后）开始失败，模拟客户端断开
+	w := &failingWriter{header: make(http.Header), failFrom: 1}
+	h.handleChat(w, req)
+
+	// runner 应完整执行完（事件回调不因写失败而中断）
+	if fake.calls != 1 {
+		t.Fatalf("runner calls = %d, want 1", fake.calls)
+	}
+
+	// 持久化应包含 user + assistant + tool 三条消息
+	got, err := store.Get(c.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if len(got.Messages) != 3 {
+		t.Fatalf("messages len = %d, want 3 (user+assistant+tool): %+v", len(got.Messages), got.Messages)
+	}
+	assistant := got.Messages[1]
+	if assistant.Role != "assistant" || assistant.Content != "图表已生成" {
+		t.Errorf("assistant = %+v, want content 图表已生成", assistant)
+	}
+	// 节点步骤保留完整的 end 记录（不被断开丢弃）
+	if len(assistant.Steps) != 2 {
+		t.Fatalf("assistant steps = %+v, want 2 end records", assistant.Steps)
+	}
+	if assistant.Steps[0].Node != "nl2sql" || assistant.Steps[1].Node != "execute" {
+		t.Errorf("assistant steps nodes = %v, want nl2sql/execute", assistant.Steps)
+	}
+	// 结果（tool 消息）不丢失
+	tool := got.Messages[2]
+	if tool.Role != "tool" || tool.Kind != "option" {
+		t.Errorf("tool = %+v, want role=tool kind=option", tool)
+	}
+}
+
+// TestChatDisconnectPersistToolBeforeEmit 验证工具结果在 SSE 写失败（emit
+// 报错）时仍已收集到 newMessages：消息收集先于事件回调，结果不会丢失。
+func TestChatDisconnectPersistToolBeforeEmit(t *testing.T) {
+	fake := &fakeRunner{
+		preset: []ChatEvent{{Type: EventText, Content: "partial"}},
+		reply: []*schema.Message{
+			{Role: schema.Assistant, Content: "a"},
+			toolMessage(t, pipeline.PipelineOutput{Kind: pipeline.OutputTable, Table: &pipeline.TableData{Columns: []string{"x"}, Rows: [][]any{{1}}}}),
+		},
+	}
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	c, err := store.Create()
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/conversations/"+c.ID+"/chat", strings.NewReader(`{"content":"查一下"}`))
+	req.SetPathValue("id", c.ID)
+	h := &Handler{store: store, runner: fake}
+	// 立即失败：连第一条 SSE 都写不出去，所有事件只收集不写入
+	w := &failingWriter{header: make(http.Header), failFrom: 0}
+	h.handleChat(w, req)
+
+	got, err := store.Get(c.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if len(got.Messages) != 3 {
+		t.Fatalf("messages len = %d, want 3: %+v", len(got.Messages), got.Messages)
+	}
+	tool := got.Messages[2]
+	if tool.Role != "tool" || tool.Kind != "table" {
+		t.Errorf("tool = %+v, want role=tool kind=table", tool)
 	}
 }

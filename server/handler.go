@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +12,13 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/schema"
+
+	"nl2chart/logging"
 )
+
+// chatRunTimeout 单轮对话执行的最长耗时。客户端断开后计算转入后台执行，
+// 该超时兜底防止执行无限挂起。
+const chatRunTimeout = 10 * time.Minute
 
 // writeJSON 以 JSON 形式写入响应；序列化失败时兜底写 500。
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -87,13 +94,13 @@ func NewHandler(store *Store, runner Runner) http.Handler {
 }
 
 // handleCreate POST /api/conversations → 201 新建会话。
-func (h *Handler) handleCreate(w http.ResponseWriter, _ *http.Request) {
+func (h *Handler) handleCreate(w http.ResponseWriter, r *http.Request) {
 	c, err := h.store.Create()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	logChatSession("conversation_created", slog.String("conversation_id", c.ID))
+	logChatSession(r.Context(), "conversation_created", slog.String("conversation_id", c.ID))
 	writeJSON(w, http.StatusCreated, summaryOf(c))
 }
 
@@ -133,10 +140,12 @@ func (h *Handler) handleDelete(w http.ResponseWriter, r *http.Request) {
 // handleChat POST /api/conversations/{id}/chat：以 SSE 流式执行一轮对话。
 //   - body {"content":"..."}，content 为空 → 400；
 //   - 会话不存在 → 404（尚未进入 SSE 流，返回普通 JSON 错误）；
-//   - 先把 user 消息追加到 store，再调用 runner.Run（传入请求上下文，客户端
-//     断开即取消执行）；事件逐个以 data: {json} 写入并 Flush；
+//   - 先把 user 消息追加到 store，再调用 runner.Run。执行上下文与客户端
+//     断开解耦（WithoutCancel + 超时）：计算与持久化不受断开影响，避免
+//     中途切换会话导致结果/节点丢失；事件逐个以 data: {json} 写入并 Flush，
+//     客户端断开后只停止写 SSE，继续收集消息与步骤；
 //   - runner 返回的新增消息逐条持久化（assistant 存 content；tool 存
-//     kind/payload 结构化）；写响应出错（客户端断开）即中止。
+//     kind/payload 结构化）。
 func (h *Handler) handleChat(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
@@ -174,9 +183,20 @@ func (h *Handler) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
+	// 客户端断开（切换会话/关闭页面）会取消 r.Context()，若直接用于驱动
+	// runner，计算与事件产出会随之中断，导致该轮结果与节点缺失。这里与
+	// 请求取消解耦：无取消 + 整体超时，保证断开后计算照常完成、持久化完整。
+	detached := context.WithoutCancel(ctx)
+	// 把会话 ID 注入执行上下文：agent/pipeline/数据源等链条上的全部日志
+	// 自动附带 conversation_id，支持跨类别按会话检索。
+	detached = logging.WithConversationID(detached, id)
+	detachedCtx, detachedCancel := context.WithTimeout(detached, chatRunTimeout)
+	defer detachedCancel()
+
 	// 收集本轮处理过程步骤（SSE progress 事件），随后挂到最后一条 assistant 消息上持久化
 	var steps []ProgressStep
-	newMessages, runErr := h.runner.Run(ctx, history, content, func(ev ChatEvent) error {
+	disconnected := false
+	newMessages, runErr := h.runner.Run(detachedCtx, history, content, func(ev ChatEvent) error {
 		if ev.Type == EventProgress {
 			steps = append(steps, ProgressStep{
 				Node:       ev.Node,
@@ -185,8 +205,16 @@ func (h *Handler) handleChat(w http.ResponseWriter, r *http.Request) {
 				Summary:    ev.Summary,
 			})
 		}
+		if disconnected {
+			// 客户端已断开：事件只做收集（steps/消息），不再写 SSE，
+			// 保证后续节点与结果仍能产出并被持久化。
+			return nil
+		}
 		if err := writeSSE(w, ev); err != nil {
-			return err // 客户端断开等写错误：中止事件流
+			// 写错误（客户端断开等）：标记已断开，但不中止 runner，
+			// 让本轮计算继续跑完并完整落盘。
+			disconnected = true
+			return nil
 		}
 		flusher.Flush()
 		return nil
@@ -204,21 +232,21 @@ func (h *Handler) handleChat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for i, m := range newMessages {
-		msg := messageFromSchema(m)
+		msg := messageFromSchema(detachedCtx, m)
 		if i == lastAssistant && len(steps) > 0 {
 			msg.Steps = steps
 		}
 		if err := h.store.AppendMessage(id, msg); err != nil {
-			slog.Error("handler: persist chat message", "conversation_id", id, "error", err)
+			slog.ErrorContext(detachedCtx, "handler: persist chat message", "conversation_id", id, "error", err)
 		}
 	}
-	logChatSession("chat_finished",
+	logChatSession(detachedCtx, "chat_finished",
 		slog.String("conversation_id", id),
 		slog.Int("message_count", len(newMessages)))
 
 	if runErr != nil {
 		// error 事件已回调（或回调失败即客户端断开）；流已结束，无需再写响应
-		slog.Debug("handler: chat run finished with error", "conversation_id", id, "error", runErr)
+		slog.DebugContext(detachedCtx, "handler: chat run finished with error", "conversation_id", id, "error", runErr)
 	}
 }
 
