@@ -5,6 +5,8 @@ package nodes
 
 import (
 	"context"
+	"fmt"
+	"time"
 
 	"github.com/cloudwego/eino/components/model"
 
@@ -42,6 +44,7 @@ type State struct {
 	ScriptQueries   []ScriptQuery           `json:"script_queries,omitempty"`   // ScriptQueries gen_queries 节点生成的只读 SELECT SQL 列表（各条携带目标数据源），供 fetch_data 节点取数。
 	ScriptInputData []byte                  `json:"-"`                          // ScriptInputData fetch_data 节点聚合的输入数据，不序列化持久化。
 	Result          *datasource.QueryResult `json:"result,omitempty"`           // Result SQL 执行得到的查询结果。
+	CurrentTime     string                  `json:"-"`                          // CurrentTime 请求级当前时间快照标签，首个用到时间的节点惰性写入，全流水线复用，避免各节点时间戳漂移。
 }
 
 // resolveChatModel 解析要使用的聊天模型：显式传入的模型优先，否则按配置
@@ -51,4 +54,43 @@ func resolveChatModel(ctx context.Context, cfg *config.Config, provided ...model
 		return provided[0], nil
 	}
 	return modelpkg.New(ctx, &cfg.Model)
+}
+
+// nowTimeLabel 返回服务器本地当前时间的可读标签，形如
+// "2006-08-20 14:30:00 (Asia/Shanghai)"。时区优先取 time.Local 的 IANA
+// 名；无法解析为可读名（如容器未设 TZ、Windows 默认）时退化为数字偏移
+// （如 +08:00），保证始终可读且无歧义。
+func nowTimeLabel(now time.Time) string {
+	return now.Format("2006-01-02 15:04:05") + " (" + localTimezoneLabel(now) + ")"
+}
+
+// localTimezoneLabel 返回当前时间的可读时区标签：优先 IANA 名（如
+// Asia/Shanghai），不可得时退化为数字偏移（如 +08:00）。
+func localTimezoneLabel(now time.Time) string {
+	if loc := now.Location(); loc != nil {
+		if name := loc.String(); name != "" && name != "Local" && name != "UTC" {
+			return name
+		}
+	}
+	_, offset := now.Zone()
+	sign := "+"
+	if offset < 0 {
+		sign = "-"
+		offset = -offset
+	}
+	return fmt.Sprintf("%s%02d:%02d", sign, offset/3600, (offset%3600)/60)
+}
+
+// requestCurrentTime 返回请求级当前时间提示行（含 "当前时间：" 前缀）。
+// 首次调用时基于 time.Now() 计算并写入 st.CurrentTime，同一请求内后续
+// 节点复用该快照，保证整条流水线注入一致的时间，避免各节点时间戳漂移。
+// 当 st 为 nil（不应发生）时退化为即时计算，保证不 panic。
+func requestCurrentTime(st *State) string {
+	if st == nil {
+		return "当前时间：" + nowTimeLabel(time.Now())
+	}
+	if st.CurrentTime == "" {
+		st.CurrentTime = nowTimeLabel(time.Now())
+	}
+	return "当前时间：" + st.CurrentTime
 }

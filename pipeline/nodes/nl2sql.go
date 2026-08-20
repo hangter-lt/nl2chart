@@ -65,7 +65,7 @@ func NewNl2Sql(ctx context.Context, cfg *config.Config, metaCache datasource.Met
 	}
 
 	template := prompt.FromMessages(schema.FString,
-		schema.SystemMessage(nl2sqlSystemPrompt+"\n\n数据库表结构概览：\n{schema}"),
+		schema.SystemMessage(nl2sqlSystemPrompt+"\n\n数据库表结构概览：\n{schema}"+"\n\n{current_time}"),
 		schema.MessagesPlaceholder("history", true),
 		schema.UserMessage("用户请求：{question}"),
 	)
@@ -108,9 +108,10 @@ func (n *Nl2SqlNode) Invoke(ctx context.Context, st *State) (*State, error) {
 	}
 
 	messages, err := n.template.Format(ctx, map[string]any{
-		"schema":   schemaText,
-		"history":  buildQAMessages(st.History),
-		"question": st.NL,
+		"schema":       schemaText,
+		"history":      buildQAMessages(st.History),
+		"question":     st.NL,
+		"current_time": requestCurrentTime(st),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("nl2sql: format template: %w", err)
@@ -185,9 +186,10 @@ func (n *Nl2SqlNode) Invoke(ctx context.Context, st *State) (*State, error) {
 			return nil, fmt.Errorf("nl2sql: fallback load all tables: %w", ferr)
 		}
 		fallbackMessages, ferr := n.template.Format(ctx, map[string]any{
-			"schema":   formatMetadata(allTables),
-			"history":  buildQAMessages(st.History),
-			"question": st.NL,
+			"schema":       formatMetadata(allTables),
+			"history":      buildQAMessages(st.History),
+			"question":     st.NL,
+			"current_time": requestCurrentTime(st),
 		})
 		if ferr != nil {
 			return nil, fmt.Errorf("nl2sql: format fallback template: %w", ferr)

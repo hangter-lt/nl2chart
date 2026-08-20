@@ -104,7 +104,8 @@ func NewGenAnalysis(ctx context.Context, cfg *config.Config, metaCache datasourc
 	template := prompt.FromMessages(schema.FString,
 		schema.SystemMessage(genAnalysisSystemPrompt+
 			"\n\n可用数据库表结构：\n{schema}"+
-			"\n\n第三方依赖白名单（脚本只允许 import 以下包，配合标准库使用）：\n{allowlist}"),
+			"\n\n第三方依赖白名单（脚本只允许 import 以下包，配合标准库使用）：\n{allowlist}"+
+			"\n\n{current_time}"),
 		schema.MessagesPlaceholder("history", true),
 		schema.UserMessage("用户请求：{question}\n\n已执行的 SQL 查询：\n{queries}\n\n查询结果 JSON：\n{input_data}\n\n请生成纯数据分析脚本。"),
 	)
@@ -148,12 +149,13 @@ func (n *GenAnalysisNode) Invoke(ctx context.Context, st *State) (*State, error)
 	}
 
 	messages, err := n.template.Format(ctx, map[string]any{
-		"schema":     schemaText,
-		"allowlist":  formatAllowlist(n.allowlist),
-		"history":    buildQAMessages(st.History),
-		"question":   st.NL,
-		"queries":    formatQueriesForPrompt(st.ScriptQueries),
-		"input_data": inputData,
+		"schema":       schemaText,
+		"allowlist":    formatAllowlist(n.allowlist),
+		"history":      buildQAMessages(st.History),
+		"question":     st.NL,
+		"queries":      formatQueriesForPrompt(st.ScriptQueries),
+		"input_data":   inputData,
+		"current_time": requestCurrentTime(st),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("gen_analysis: format template: %w", err)

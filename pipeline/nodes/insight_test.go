@@ -134,6 +134,9 @@ func TestBuildInsightMessages(t *testing.T) {
 	if msgs[0].Role != schema.System || !strings.Contains(msgs[0].Content, "数据分析洞察专家") {
 		t.Errorf("system message mismatch: %v", msgs[0])
 	}
+	if !strings.Contains(msgs[0].Content, "当前时间：") {
+		t.Errorf("system message should contain current time, got:\n%s", msgs[0].Content)
+	}
 	last := msgs[len(msgs)-1]
 	if !strings.Contains(last.Content, "各地区销售额") || !strings.Contains(last.Content, "查询结果") {
 		t.Errorf("user message missing request or result: %q", last.Content)

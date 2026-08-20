@@ -82,6 +82,9 @@ func TestGenAnalysisNodeSuccess(t *testing.T) {
 	if !strings.Contains(seenAll, "/workspace/input_data.json") {
 		t.Errorf("prompt should mention input data file, got:\n%s", seenAll)
 	}
+	if !strings.Contains(seenAll, "当前时间：") {
+		t.Errorf("prompt should contain current time, got:\n%s", seenAll)
+	}
 }
 
 // TestGenAnalysisNodeDBDriverRejectedRetries 验证脚本 import 数据库驱动时被拒绝并触发重试。

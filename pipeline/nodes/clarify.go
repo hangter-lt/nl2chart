@@ -125,7 +125,7 @@ func (n *ClarifyNode) Invoke(ctx context.Context, st *State) (*State, error) {
 // 而非 formatMetadata（完整列结构），以减少 token 消耗。
 func buildClarifyMessages(st *State, manifests []*datasource.TableManifest) []*schema.Message {
 	messages := []*schema.Message{
-		schema.SystemMessage(clarifySystemPrompt + "\n\n数据库表概览（仅表头信息）：\n" + formatManifest(manifests)),
+		schema.SystemMessage(clarifySystemPrompt + "\n\n数据库表概览（仅表头信息）：\n" + formatManifest(manifests) + "\n\n" + requestCurrentTime(st)),
 	}
 
 	for _, qa := range st.History {

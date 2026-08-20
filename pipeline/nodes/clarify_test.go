@@ -58,6 +58,9 @@ func TestBuildClarifyMessages(t *testing.T) {
 	if strings.Contains(msgs[0].Content, "- region (varchar)") {
 		t.Errorf("system message should not contain full column details, got:\n%s", msgs[0].Content)
 	}
+	if !strings.Contains(msgs[0].Content, "当前时间：") {
+		t.Errorf("system message should contain current time, got:\n%s", msgs[0].Content)
+	}
 	if msgs[1].Role != schema.Assistant || msgs[1].Content != "时间范围?" {
 		t.Errorf("msgs[1] = %v %q, want assistant question", msgs[1].Role, msgs[1].Content)
 	}

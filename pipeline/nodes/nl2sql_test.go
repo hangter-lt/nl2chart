@@ -223,6 +223,9 @@ func TestNl2SqlNodeCandidateTablesMode(t *testing.T) {
 	if strings.Contains(seenSchema, "TABLE db.orders") {
 		t.Errorf("schema should not contain orders table (not a candidate), got:\n%s", seenSchema)
 	}
+	if !strings.Contains(seenSchema, "当前时间：") {
+		t.Errorf("prompt should contain current time, got:\n%s", seenSchema)
+	}
 	if !strings.Contains(st.SQL.SQL, "SELECT amount") {
 		t.Errorf("SQL = %q", st.SQL.SQL)
 	}

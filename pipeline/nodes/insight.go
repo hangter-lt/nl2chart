@@ -140,7 +140,7 @@ func (n *InsightNode) Invoke(ctx context.Context, st *State) (*Insight, error) {
 // 截断时额外提示模型仅基于已展示数据做洞察并在摘要中注明。
 func buildInsightMessages(st *State) []*schema.Message {
 	messages := []*schema.Message{
-		schema.SystemMessage(insightSystemPrompt),
+		schema.SystemMessage(insightSystemPrompt + "\n\n" + requestCurrentTime(st)),
 	}
 
 	for _, qa := range st.History {

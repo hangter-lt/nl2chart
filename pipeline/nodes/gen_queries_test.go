@@ -80,6 +80,9 @@ func TestGenQueriesNodeSuccess(t *testing.T) {
 	if !strings.Contains(seenMessages, "可用数据库表结构") {
 		t.Errorf("prompt should contain schema header, got:\n%s", seenMessages)
 	}
+	if !strings.Contains(seenMessages, "当前时间：") {
+		t.Errorf("prompt should contain current time, got:\n%s", seenMessages)
+	}
 }
 
 // TestGenQueriesNodeCandidateTablesMode 验证有候选表时只加载候选表明细。

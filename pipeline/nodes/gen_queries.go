@@ -67,7 +67,7 @@ func NewGenQueries(ctx context.Context, cfg *config.Config, metaCache datasource
 	}
 
 	template := prompt.FromMessages(schema.FString,
-		schema.SystemMessage(genQueriesSystemPrompt+"\n\n可用数据库表结构：\n{schema}"),
+		schema.SystemMessage(genQueriesSystemPrompt+"\n\n可用数据库表结构：\n{schema}"+"\n\n{current_time}"),
 		schema.MessagesPlaceholder("history", true),
 		schema.UserMessage("用户请求：{question}"),
 	)
@@ -102,9 +102,10 @@ func (n *GenQueriesNode) Invoke(ctx context.Context, st *State) (*State, error) 
 	}
 
 	messages, err := n.template.Format(ctx, map[string]any{
-		"schema":   schemaText,
-		"history":  buildQAMessages(st.History),
-		"question": st.NL,
+		"schema":       schemaText,
+		"history":      buildQAMessages(st.History),
+		"question":     st.NL,
+		"current_time": requestCurrentTime(st),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("gen_queries: format template: %w", err)
