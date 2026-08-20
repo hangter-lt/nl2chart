@@ -90,6 +90,11 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 	if err != nil {
 		return nil, err
 	}
+	// 数据洞察节点：基于查询结果生成摘要与结构化要点，挂载到图表/表格输出。
+	insight, err := nodes.NewInsight(ctx, cfg, deps.ChatModel)
+	if err != nil {
+		return nil, err
+	}
 
 	// 路由节点：LLM 判断需求复杂度（mode ∈ sql/python），替换历史占位透传。
 	router, err := nodes.NewRouter(ctx, cfg, metaCache, deps.ChatModel)
@@ -345,7 +350,7 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 				slog.String("nl", st.NL),
 				slog.Int("rows", len(st.Result.Rows)),
 			)
-			return &PipelineOutput{Kind: OutputTable, Table: buildTableData(st.Result)}, nil
+			return attachInsight(ctx, insight, st, &PipelineOutput{Kind: OutputTable, Table: buildTableData(st.Result)}), nil
 		case nodes.PresentRaw:
 			slog.InfoContext(ctx, "session output",
 				slog.String("category", logging.CategorySession),
@@ -363,7 +368,7 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 				slog.String("type", fmt.Sprintf("%v", (*res.Option)["type"])),
 				slog.Any("title", (*res.Option)["title"]),
 			)
-			return &PipelineOutput{Kind: OutputOption, Option: res.Option}, nil
+			return attachInsight(ctx, insight, st, &PipelineOutput{Kind: OutputOption, Option: res.Option}), nil
 		}
 	})
 
@@ -376,7 +381,7 @@ func NewGraphWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies
 			slog.String("nl", st.NL),
 			slog.Int("rows", len(st.Result.Rows)),
 		)
-		return &PipelineOutput{Kind: OutputTable, Table: buildTableData(st.Result)}, nil
+		return attachInsight(ctx, insight, st, &PipelineOutput{Kind: OutputTable, Table: buildTableData(st.Result)}), nil
 	})
 
 	// to_raw：把查询结果提取为直接结果输出（零 LLM 调用）。
@@ -483,6 +488,27 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, deps Dependencies) (co
 		return nil, fmt.Errorf("pipeline: compile graph: %w", err)
 	}
 	return r, nil
+}
+
+// attachInsight 为图表/表格输出附加数据洞察：调用 InsightNode 生成摘要与
+// 结构化要点并挂载到 out.Insight。节点为 nil 或生成失败时降级——仅记录
+// 警告日志、保持 out 不变，不阻断主链路输出。raw 与 clarification 出口
+// 不调用本函数。
+func attachInsight(ctx context.Context, n *nodes.InsightNode, st *nodes.State, out *PipelineOutput) *PipelineOutput {
+	if n == nil || out == nil || st == nil {
+		return out
+	}
+	ins, err := n.Invoke(ctx, st)
+	if err != nil {
+		slog.WarnContext(ctx, "session insight degraded",
+			slog.String("category", logging.CategorySession),
+			slog.String("node", "insight"),
+			slog.String("error", err.Error()),
+		)
+		return out
+	}
+	out.Insight = ins
+	return out
 }
 
 // buildRegistry 构建多源注册表。优先级：

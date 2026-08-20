@@ -1,6 +1,9 @@
 package pipeline
 
-import "nl2chart/chart"
+import (
+	"nl2chart/chart"
+	"nl2chart/pipeline/nodes"
+)
 
 // Query 是流水线的输入：一句自然语言请求，以及可选的多轮对话历史。
 type Query struct {
@@ -50,5 +53,6 @@ type PipelineOutput struct {
 	Option    *chart.EChartsOption `json:"option,omitempty"`    // Option 图表配置，仅 option 类型时非空。
 	Table     *TableData           `json:"table,omitempty"`     // Table 表格数据，仅 table 类型时非空。
 	Raw       any                  `json:"raw,omitempty"`       // Raw 直接结果，仅 raw 类型时非空。
+	Insight   *nodes.Insight       `json:"insight,omitempty"`   // Insight 数据洞察（摘要+要点），仅 option/table 类型时可能非空。
 	Questions []string             `json:"questions,omitempty"` // Questions 澄清问题，仅 clarification 类型时非空。
 }

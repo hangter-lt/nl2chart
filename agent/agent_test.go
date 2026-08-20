@@ -161,6 +161,9 @@ func (m *pipelineFakeModel) Generate(_ context.Context, in []*schema.Message, _ 
 	case strings.Contains(s, "数据可视化专家"):
 		m.mark("option_gen")
 		return &schema.Message{Role: schema.Assistant, Content: `{"type": "bar", "title": {"text": "华东区销售额"}, "xAxis": {"type": "category", "data": ["华东"]}, "yAxis": {"type": "value"}, "series": [{"name": "销售额", "type": "bar", "data": [128000]}]}`}, nil
+	case strings.Contains(s, "数据分析洞察专家"):
+		m.mark("insight")
+		return &schema.Message{Role: schema.Assistant, Content: `{"summary":"华东区销售额最高，达 128000","points":[{"label":"最高值","value":"华东 128000"}]}`}, nil
 	}
 	return &schema.Message{Role: schema.Assistant, Content: ""}, nil
 }

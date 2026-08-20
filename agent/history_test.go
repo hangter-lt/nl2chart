@@ -688,11 +688,11 @@ func TestAgentMultiTurnNewRequestAfterChart(t *testing.T) {
 	allMessages = append(allMessages, schema.UserMessage("统计华南区销售额，近6个月，按区域"))
 	_ = roundMessages(t, runner.Run(context.Background(), allMessages), allMessages)
 
-	// 第三段 pipeline 澄清节点输入（调用序号 5）应只含新请求，不含旧段上下文
-	if !pipelineModel.inputsContain(5, "统计华南区销售额") {
+	// 第三段 pipeline 澄清节点输入（调用序号 6）应只含新请求，不含旧段上下文
+	if !pipelineModel.inputsContain(6, "统计华南区销售额") {
 		t.Errorf("round-3 clarify input should carry the new request NL")
 	}
-	if !pipelineModel.inputsLack(5, "华东区") {
+	if !pipelineModel.inputsLack(6, "华东区") {
 		t.Errorf("round-3 clarify input should not carry previous-segment context")
 	}
 	// 新请求直接收敛并走到图表生成链路
