@@ -46,6 +46,7 @@ func TestSummarizeNodeOutputNl2Sql(t *testing.T) {
 func TestSummarizeNodeOutputExecute(t *testing.T) {
 	st := &nodes.State{Result: &datasource.QueryResult{
 		Columns:    []string{"region"},
+		Rows:       [][]any{{"华东"}, {"华南"}},
 		TotalCount: 5,
 		Truncated:  true,
 	}}
@@ -55,6 +56,27 @@ func TestSummarizeNodeOutputExecute(t *testing.T) {
 	}
 	if len(got["columns"].([]string)) != 1 {
 		t.Errorf("columns = %v", got["columns"])
+	}
+	if rows, ok := got["rows"].([][]any); !ok || len(rows) != 2 || rows[0][0] != "华东" {
+		t.Errorf("rows preview = %v", got["rows"])
+	}
+}
+
+// TestPreviewRows 验证结果行预览：空行、不足上限、超上限截断
+func TestPreviewRows(t *testing.T) {
+	if got := previewRows(nil); got != nil {
+		t.Errorf("previewRows(nil) = %v, want nil", got)
+	}
+	if got := previewRows([][]any{}); len(got) != 0 {
+		t.Errorf("previewRows(empty) = %v, want empty", got)
+	}
+	small := make([][]any, 5)
+	if got := previewRows(small); len(got) != 5 {
+		t.Errorf("previewRows(5) = %v rows, want 5", len(got))
+	}
+	big := make([][]any, 50)
+	if got := previewRows(big); len(got) != 20 {
+		t.Errorf("previewRows(50) = %v rows, want 20", len(got))
 	}
 }
 

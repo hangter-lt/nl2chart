@@ -113,6 +113,7 @@ func summarizeNodeOutput(node string, output callbacks.CallbackOutput) any {
 			}
 			return map[string]any{
 				"columns":     st.Result.Columns,
+				"rows":        previewRows(st.Result.Rows),
 				"total_count": st.Result.TotalCount,
 				"truncated":   st.Result.Truncated,
 			}
@@ -151,6 +152,7 @@ func summarizeNodeOutput(node string, output callbacks.CallbackOutput) any {
 			}
 			if st.Result != nil {
 				s["columns"] = st.Result.Columns
+				s["rows"] = previewRows(st.Result.Rows)
 				s["total_count"] = st.Result.TotalCount
 				s["truncated"] = st.Result.Truncated
 			}
@@ -187,6 +189,19 @@ func summarizeFetchedData(data []byte) any {
 		})
 	}
 	return out
+}
+
+// previewRows 返回结果行的预览（最多 20 行），避免把全量数据带进
+// progress 事件与持久化；行数不足或为空时原样返回。
+func previewRows(rows [][]any) [][]any {
+	if len(rows) == 0 {
+		return rows
+	}
+	limit := 20
+	if len(rows) < limit {
+		return rows
+	}
+	return rows[:limit]
 }
 
 // truncateStr 截断字符串到最大长度（按 rune 计数，避免截断多字节字符）。
