@@ -4,6 +4,9 @@
 // 交互、sql 记录 SQL 的生成与执行、session 记录会话内容；同时所有日志
 // （含未标记类别的框架日志）汇总写入 all 文件。业务代码通过
 // slog.String("category", logging.CategoryXXX) 标记记录所属类别。
+//
+// 若调用 context 中带会话 ID（见 WithConversationID），每条日志记录会
+// 自动附加 conversation_id 属性，便于按会话检索任意类别日志。
 package logging
 
 import (
@@ -26,6 +29,24 @@ const (
 	// CategorySession 会话内容日志（用户请求、澄清问答、最终输出）。
 	CategorySession = "session"
 )
+
+// conversationIDKey 是 context 中存放会话 ID 的键类型，避免与第三方包冲突。
+type conversationIDKey struct{}
+
+// WithConversationID 返回带会话 ID 的 context：经该 context 发出的日志
+// 会自动附带 conversation_id 属性，便于把所有类别的日志关联到具体会话。
+// 设计为从入口（HTTP handler）注入一次，由框架沿调用链自动传播。
+func WithConversationID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, conversationIDKey{}, id)
+}
+
+// conversationIDFromContext 从 context 中提取会话 ID；未注入时返回空串。
+func conversationIDFromContext(ctx context.Context) string {
+	if id, ok := ctx.Value(conversationIDKey{}).(string); ok {
+		return id
+	}
+	return ""
+}
 
 // Options 日志输出的配置项。
 type Options struct {
@@ -100,7 +121,8 @@ func Setup(opts Options) (*Logging, error) {
 	lg.files = append(lg.files, allFile)
 	handlers = append(handlers, newTextHandler(allFile, opts.Level))
 
-	lg.Logger = slog.New(&multiHandler{handlers: handlers})
+	// 最外层先由 ctxAttrsHandler 从 context 注入会话 ID，再分发给类别文件。
+	lg.Logger = slog.New(&ctxAttrsHandler{inner: &multiHandler{handlers: handlers}})
 	return lg, nil
 }
 
@@ -181,6 +203,31 @@ func (h *multiHandler) WithGroup(name string) slog.Handler {
 		hs[i] = hh.WithGroup(name)
 	}
 	return &multiHandler{handlers: hs}
+}
+
+// ctxAttrsHandler 从调用 context 提取会话 ID，注入到每条日志记录后再
+// 交给内部 handler，实现"入口注入一次、全链路日志自动关联会话"。
+type ctxAttrsHandler struct {
+	inner slog.Handler
+}
+
+func (h *ctxAttrsHandler) Enabled(ctx context.Context, level slog.Level) bool {
+	return h.inner.Enabled(ctx, level)
+}
+
+func (h *ctxAttrsHandler) Handle(ctx context.Context, r slog.Record) error {
+	if id := conversationIDFromContext(ctx); id != "" {
+		r.AddAttrs(slog.String("conversation_id", id))
+	}
+	return h.inner.Handle(ctx, r)
+}
+
+func (h *ctxAttrsHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &ctxAttrsHandler{inner: h.inner.WithAttrs(attrs)}
+}
+
+func (h *ctxAttrsHandler) WithGroup(name string) slog.Handler {
+	return &ctxAttrsHandler{inner: h.inner.WithGroup(name)}
 }
 
 // categoryOf 从日志记录中提取顶层的 category 属性值。

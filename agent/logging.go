@@ -19,24 +19,26 @@ const maxLogLength = 2000
 
 // logLLM 记录 agent 层与对话模型的交互日志（写入 llm 类别文件）。
 // attrs 追加在公共字段之后，公共字段包含类别、层级与阶段。
-func logLLM(phase string, attrs ...any) {
+// ctx 携带会话 ID 时日志自动附带 conversation_id。
+func logLLM(ctx context.Context, phase string, attrs ...any) {
 	base := []any{
 		slog.String("category", logging.CategoryLLM),
 		slog.String("layer", "agent"),
 		slog.String("phase", phase),
 	}
-	slog.Info("agent llm interaction", append(base, attrs...)...)
+	slog.Log(ctx, slog.LevelInfo, "agent llm interaction", append(base, attrs...)...)
 }
 
 // logSession 记录 agent 层会话内容日志（写入 session 类别文件），
 // 阶段包括工具调用开始/结束/出错与会话最终输出。
-func logSession(phase string, level slog.Level, attrs ...any) {
+// ctx 携带会话 ID 时日志自动附带 conversation_id。
+func logSession(ctx context.Context, phase string, level slog.Level, attrs ...any) {
 	base := []any{
 		slog.String("category", logging.CategorySession),
 		slog.String("layer", "agent"),
 		slog.String("phase", phase),
 	}
-	slog.Log(context.Background(), level, "agent session", append(base, attrs...)...)
+	slog.Log(ctx, level, "agent session", append(base, attrs...)...)
 }
 
 // agentLogHandler 通过 adk.ChatModelAgentMiddleware 接入 ChatModelAgent 运行
@@ -53,7 +55,7 @@ func newAgentLogHandler() *agentLogHandler {
 
 // BeforeModelRewriteState 在每次对话模型调用前记录待发送的完整消息列表。
 func (h *agentLogHandler) BeforeModelRewriteState(ctx context.Context, state *adk.ChatModelAgentState, _ *adk.ModelContext) (context.Context, *adk.ChatModelAgentState, error) {
-	logLLM("request",
+	logLLM(ctx, "request",
 		slog.Int("message_count", len(state.Messages)),
 		slog.String("messages", messagesJSON(state.Messages)),
 	)
@@ -66,7 +68,7 @@ func (h *agentLogHandler) AfterModelRewriteState(ctx context.Context, state *adk
 		return ctx, state, nil
 	}
 	last := state.Messages[len(state.Messages)-1]
-	logLLM("response",
+	logLLM(ctx, "response",
 		slog.String("content", last.Content),
 		slog.String("tool_calls", toolCallsJSON(last.ToolCalls)),
 	)
@@ -77,7 +79,7 @@ func (h *agentLogHandler) AfterModelRewriteState(ctx context.Context, state *adk
 // 工具执行出错时以 error 级别记录错误信息。
 func (h *agentLogHandler) WrapInvokableToolCall(ctx context.Context, endpoint adk.InvokableToolCallEndpoint, tCtx *adk.ToolContext) (adk.InvokableToolCallEndpoint, error) {
 	return func(ctx context.Context, argumentsInJSON string, opts ...tool.Option) (string, error) {
-		logSession("tool_start", slog.LevelInfo,
+		logSession(ctx, "tool_start", slog.LevelInfo,
 			slog.String("tool", tCtx.Name),
 			slog.String("call_id", tCtx.CallID),
 			slog.String("arguments", truncate(argumentsInJSON, maxLogLength)),
@@ -85,7 +87,7 @@ func (h *agentLogHandler) WrapInvokableToolCall(ctx context.Context, endpoint ad
 		started := time.Now()
 		out, err := endpoint(ctx, argumentsInJSON, opts...)
 		if err != nil {
-			logSession("tool_error", slog.LevelError,
+			logSession(ctx, "tool_error", slog.LevelError,
 				slog.String("tool", tCtx.Name),
 				slog.String("call_id", tCtx.CallID),
 				slog.Int64("duration_ms", time.Since(started).Milliseconds()),
@@ -93,7 +95,7 @@ func (h *agentLogHandler) WrapInvokableToolCall(ctx context.Context, endpoint ad
 			)
 			return out, err
 		}
-		logSession("tool_end", slog.LevelInfo,
+		logSession(ctx, "tool_end", slog.LevelInfo,
 			slog.String("tool", tCtx.Name),
 			slog.String("call_id", tCtx.CallID),
 			slog.Int64("duration_ms", time.Since(started).Milliseconds()),
@@ -109,7 +111,7 @@ func (h *agentLogHandler) AfterAgent(ctx context.Context, state *adk.ChatModelAg
 		return ctx, nil
 	}
 	last := state.Messages[len(state.Messages)-1]
-	logSession("output", slog.LevelInfo, slog.String("content", last.Content))
+	logSession(ctx, "output", slog.LevelInfo, slog.String("content", last.Content))
 	return ctx, nil
 }
 

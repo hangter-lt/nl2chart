@@ -14,23 +14,25 @@ import (
 
 // logLLM 记录一次与 LLM 的交互日志（写入 llm 类别文件）。
 // attrs 追加在公共字段之后，公共字段包含类别、节点与阶段。
-func logLLM(node, phase string, attrs ...any) {
+// ctx 携带会话 ID 时日志自动附带 conversation_id。
+func logLLM(ctx context.Context, node, phase string, attrs ...any) {
 	base := []any{
 		slog.String("category", logging.CategoryLLM),
 		slog.String("node", node),
 		slog.String("phase", phase),
 	}
-	slog.Info("llm interaction", append(base, attrs...)...)
+	slog.Log(ctx, slog.LevelInfo, "llm interaction", append(base, attrs...)...)
 }
 
 // logSQL 记录一次 SQL 相关日志（写入 sql 类别文件），阶段包括校验、执行与结果。
-func logSQL(node, phase string, level slog.Level, attrs ...any) {
+// ctx 携带会话 ID 时日志自动附带 conversation_id。
+func logSQL(ctx context.Context, node, phase string, level slog.Level, attrs ...any) {
 	base := []any{
 		slog.String("category", logging.CategorySQL),
 		slog.String("node", node),
 		slog.String("phase", phase),
 	}
-	slog.Log(context.Background(), level, "sql", append(base, attrs...)...)
+	slog.Log(ctx, level, "sql", append(base, attrs...)...)
 }
 
 // messagesJSON 把待发送的消息列表序列化为 JSON 数组（role + content），
