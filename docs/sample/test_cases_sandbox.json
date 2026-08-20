@@ -1,0 +1,294 @@
+{
+  "description": "NL2Chart 沙箱路径测试用例集：基于 nl2chart_demo（demo 源）与 nl2chart（security 源）两个库，覆盖需走 mode=python 沙盒执行路径的复杂分析场景（相关性、聚类、回归、移动平均/环比、异常检测、威胁聚类）。每个用例给出 router 判定模式、候选表、为何需沙箱、gen_queries 期望只读 SELECT、gen_analysis 期望 Python 脚本与输出 schema，用于回归验证 gen_queries/gen_analysis/sandbox_exec 三个节点。",
+  "version": "1.0",
+  "databases": [
+    "nl2chart_demo",
+    "nl2chart"
+  ],
+  "sandbox_contract": {
+    "input": "/workspace/input_data.json，结构 {\"queries\":[{\"columns\":[...],\"rows\":[[...]],\"types\":[...]}]}",
+    "output": "stdout 输出 JSON {\"columns\":[...],\"rows\":[[...]],\"types\":[...]}",
+    "allowed_packages": [
+      "numpy",
+      "pandas",
+      "scipy",
+      "scikit-learn",
+      "statsmodels",
+      "openpyxl",
+      "pyarrow"
+    ],
+    "forbidden": [
+      "数据库驱动",
+      "subprocess",
+      "网络访问",
+      "任意文件写入"
+    ],
+    "data_source_naming": "data_source 取自 config.datasources[].name，即限定名 <源名>.<库>.<表> 的第一段"
+  },
+  "tables": {
+    "sales": "销售表（order_date/region/product/amount）",
+    "traffic": "流量小时统计表（stat_date/channel/page_views/unique_visitors/new_visitors/bounce_rate/avg_duration）",
+    "orders": "订单表（id/customer_id/status/total_amount/created_at/paid_at）",
+    "customers": "客户表（id/level/region）",
+    "network_flows": "网络流量小时统计表（stat_hour/direction/bandwidth_mbps/total_packets/attack_packets）",
+    "malicious_ips": "恶意IP威胁情报表（ip/threat_type/country/confidence/attack_count/block_status）"
+  },
+  "cases": [
+    {
+      "id": "SB-001",
+      "domain": "销售",
+      "data_source": "demo",
+      "question": "分析近6个月销售额与各渠道访客数(UV)之间的相关性",
+      "intent": "clear",
+      "candidate_tables": [
+        "sales",
+        "traffic"
+      ],
+      "mode": "python",
+      "why_sandbox": "需跨表按月对齐后计算 Pearson 相关系数矩阵，单条只读 SQL 无法完成跨表对齐+相关系数计算，需 pandas.corr。",
+      "expected_gen_queries": {
+        "queries": [
+          {
+            "data_source": "demo",
+            "sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, SUM(amount) AS sales_amount FROM sales WHERE order_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH) GROUP BY month ORDER BY month"
+          },
+          {
+            "data_source": "demo",
+            "sql": "SELECT DATE_FORMAT(stat_date, '%Y-%m') AS month, channel, SUM(unique_visitors) AS uv FROM traffic WHERE stat_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH) GROUP BY month, channel"
+          }
+        ],
+        "reason": "分别按月聚合销售表销售额与流量表各渠道UV，供沙箱内按月对齐计算各渠道UV与销售额的相关系数。"
+      },
+      "expected_gen_analysis": {
+        "script": "import json\nimport pandas as pd\n\nwith open(\"/workspace/input_data.json\", \"r\", encoding=\"utf-8\") as f:\n    data = json.load(f)\n\nsales = pd.DataFrame(data[\"queries\"][0][\"rows\"], columns=data[\"queries\"][0][\"columns\"])\ntraffic = pd.DataFrame(data[\"queries\"][1][\"rows\"], columns=data[\"queries\"][1][\"columns\"])\nsales[\"sales_amount\"] = pd.to_numeric(sales[\"sales_amount\"])\ntraffic[\"uv\"] = pd.to_numeric(traffic[\"uv\"])\n\npv = traffic.pivot_table(index=\"month\", columns=\"channel\", values=\"uv\", aggfunc=\"sum\").reset_index()\nmerged = pd.merge(sales, pv, on=\"month\", how=\"inner\")\n\nchannels = [c for c in merged.columns if c not in (\"month\", \"sales_amount\")]\nrows = [[c, round(float(merged[\"sales_amount\"].corr(merged[c])), 4)] for c in channels]\nresult = {\"columns\": [\"channel\", \"corr_with_sales\"], \"rows\": rows, \"types\": [\"string\", \"number\"]}\nprint(json.dumps(result, ensure_ascii=False))\n",
+        "reason": "读取两条查询结果，把各渠道 UV 透视为列并与月销售额 join，计算每个渠道 UV 与销售额的 Pearson 相关系数，输出 channel × corr 表。"
+      },
+      "expected_chart_type": "bar",
+      "expected_output_schema": {
+        "columns": [
+          "channel",
+          "corr_with_sales"
+        ],
+        "types": [
+          "string",
+          "number"
+        ]
+      },
+      "notes": "相关性分析典型场景，验证跨表对齐与 corr 计算。"
+    },
+    {
+      "id": "SB-002",
+      "domain": "客户与订单",
+      "data_source": "demo",
+      "question": "基于下单次数与累计金额对客户做聚类分群，分成3类并输出各群特征",
+      "intent": "clear",
+      "candidate_tables": [
+        "orders"
+      ],
+      "mode": "python",
+      "why_sandbox": "KMeans 聚类需 sklearn + StandardScaler 标准化，SQL 无法实现机器学习算法。",
+      "expected_gen_queries": {
+        "queries": [
+          {
+            "data_source": "demo",
+            "sql": "SELECT customer_id, COUNT(DISTINCT id) AS order_cnt, SUM(total_amount) AS total_amount FROM orders WHERE status IN ('paid','shipped','completed') GROUP BY customer_id"
+          }
+        ],
+        "reason": "取每个有效下单客户的订单频次(order_cnt)与累计金额(total_amount)作为聚类两特征。"
+      },
+      "expected_gen_analysis": {
+        "script": "import json\nimport pandas as pd\nfrom sklearn.preprocessing import StandardScaler\nfrom sklearn.cluster import KMeans\n\nwith open(\"/workspace/input_data.json\", \"r\", encoding=\"utf-8\") as f:\n    data = json.load(f)\n\ndf = pd.DataFrame(data[\"queries\"][0][\"rows\"], columns=data[\"queries\"][0][\"columns\"])\nfor c in (\"order_cnt\", \"total_amount\"):\n    df[c] = pd.to_numeric(df[c])\n\nXs = StandardScaler().fit_transform(df[[\"order_cnt\", \"total_amount\"]].values)\ndf[\"cluster\"] = KMeans(n_clusters=3, random_state=42, n_init=10).fit_predict(Xs)\n\ng = df.groupby(\"cluster\").agg(\n    customer_count=(\"customer_id\", \"count\"),\n    avg_orders=(\"order_cnt\", \"mean\"),\n    avg_amount=(\"total_amount\", \"mean\"),\n).reset_index()\ng[[\"avg_orders\", \"avg_amount\"]] = g[[\"avg_orders\", \"avg_amount\"]].round(2)\n\nresult = {\n    \"columns\": [\"cluster\", \"customer_count\", \"avg_orders\", \"avg_amount\"],\n    \"rows\": g.values.tolist(),\n    \"types\": [\"number\", \"number\", \"number\", \"number\"],\n}\nprint(json.dumps(result, ensure_ascii=False))\n",
+        "reason": "标准化频次与金额两维特征后做 KMeans(k=3) 聚类，输出每个簇的客户数、平均下单次数与平均金额。"
+      },
+      "expected_chart_type": "bar",
+      "expected_output_schema": {
+        "columns": [
+          "cluster",
+          "customer_count",
+          "avg_orders",
+          "avg_amount"
+        ],
+        "types": [
+          "number",
+          "number",
+          "number",
+          "number"
+        ]
+      },
+      "notes": "聚类分群场景，验证 sklearn KMeans + StandardScaler。"
+    },
+    {
+      "id": "SB-003",
+      "domain": "运营与营销",
+      "data_source": "demo",
+      "question": "用近6个月各渠道的PV、UV、新访客数拟合月销售额，做多元线性回归给出各变量系数与R²",
+      "intent": "clear",
+      "candidate_tables": [
+        "traffic",
+        "sales"
+      ],
+      "mode": "python",
+      "why_sandbox": "跨表按月对齐后做多元线性回归与 R² 评估，需 sklearn LinearRegression。",
+      "expected_gen_queries": {
+        "queries": [
+          {
+            "data_source": "demo",
+            "sql": "SELECT DATE_FORMAT(stat_date, '%Y-%m') AS month, SUM(page_views) AS pv, SUM(unique_visitors) AS uv, SUM(new_visitors) AS new_visitors FROM traffic WHERE stat_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH) GROUP BY month"
+          },
+          {
+            "data_source": "demo",
+            "sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, SUM(amount) AS sales_amount FROM sales WHERE order_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH) GROUP BY month"
+          }
+        ],
+        "reason": "按月汇总流量侧PV/UV/新访客与销售侧金额，供沙箱内按月merge后做多元线性回归拟合。"
+      },
+      "expected_gen_analysis": {
+        "script": "import json\nimport pandas as pd\nfrom sklearn.linear_model import LinearRegression\nfrom sklearn.metrics import r2_score\n\nwith open(\"/workspace/input_data.json\", \"r\", encoding=\"utf-8\") as f:\n    data = json.load(f)\n\ntraffic = pd.DataFrame(data[\"queries\"][0][\"rows\"], columns=data[\"queries\"][0][\"columns\"])\nsales = pd.DataFrame(data[\"queries\"][1][\"rows\"], columns=data[\"queries\"][1][\"columns\"])\nfor c in (\"pv\", \"uv\", \"new_visitors\"):\n    traffic[c] = pd.to_numeric(traffic[c])\nsales[\"sales_amount\"] = pd.to_numeric(sales[\"sales_amount\"])\n\nmon = traffic.groupby(\"month\", as_index=False)[[\"pv\", \"uv\", \"new_visitors\"]].sum()\nm = pd.merge(sales, mon, on=\"month\", how=\"inner\")\n\nX = m[[\"pv\", \"uv\", \"new_visitors\"]].values\ny = m[\"sales_amount\"].values\nreg = LinearRegression().fit(X, y)\nr2 = r2_score(y, reg.predict(X))\n\nrows = [\n    [\"intercept\", round(float(reg.intercept_), 4)],\n    [\"pv\", round(float(reg.coef_[0]), 4)],\n    [\"uv\", round(float(reg.coef_[1]), 4)],\n    [\"new_visitors\", round(float(reg.coef_[2]), 4)],\n    [\"r2\", round(float(r2), 4)],\n]\nresult = {\"columns\": [\"variable\", \"coefficient\"], \"rows\": rows, \"types\": [\"string\", \"number\"]}\nprint(json.dumps(result, ensure_ascii=False))\n",
+        "reason": "把流量指标按月汇总后与月销售额 merge，以 PV/UV/新访客为自变量、销售额为因变量拟合线性回归，输出截距、各系数与 R²。"
+      },
+      "expected_chart_type": "bar",
+      "expected_output_schema": {
+        "columns": [
+          "variable",
+          "coefficient"
+        ],
+        "types": [
+          "string",
+          "number"
+        ]
+      },
+      "notes": "回归场景，验证 LinearRegression + r2_score；月度样本量小，R² 易偏高，仅作趋势参考。"
+    },
+    {
+      "id": "SB-004",
+      "domain": "销售",
+      "data_source": "demo",
+      "question": "计算近6个月各区域月销售额的3期移动平均与环比增速",
+      "intent": "clear",
+      "candidate_tables": [
+        "sales"
+      ],
+      "mode": "python",
+      "why_sandbox": "按区域分组做 rolling(3) 移动平均与 pct_change 环比，跨区域长格式重排在 pandas 内更直接。",
+      "expected_gen_queries": {
+        "queries": [
+          {
+            "data_source": "demo",
+            "sql": "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, region, SUM(amount) AS amount FROM sales WHERE order_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH) GROUP BY month, region ORDER BY region, month"
+          }
+        ],
+        "reason": "取近6个月各区域月销售额，供沙箱内按区域分组计算3期移动平均与环比增速。"
+      },
+      "expected_gen_analysis": {
+        "script": "import json\nimport pandas as pd\n\nwith open(\"/workspace/input_data.json\", \"r\", encoding=\"utf-8\") as f:\n    data = json.load(f)\n\ndf = pd.DataFrame(data[\"queries\"][0][\"rows\"], columns=data[\"queries\"][0][\"columns\"])\ndf[\"amount\"] = pd.to_numeric(df[\"amount\"])\ndf = df.sort_values([\"region\", \"month\"])\n\nout = []\nfor region, g in df.groupby(\"region\"):\n    g = g.copy()\n    g[\"ma3\"] = g[\"amount\"].rolling(3, min_periods=1).mean().round(2)\n    g[\"mom_growth\"] = (g[\"amount\"].pct_change() * 100).round(2)\n    for _, r in g.iterrows():\n        out.append([\n            region, r[\"month\"], float(r[\"amount\"]),\n            None if pd.isna(g.loc[r.name, \"ma3\"]) else float(g.loc[r.name, \"ma3\"]),\n            None if pd.isna(g.loc[r.name, \"mom_growth\"]) else float(g.loc[r.name, \"mom_growth\"]),\n        ])\n\nresult = {\n    \"columns\": [\"region\", \"month\", \"amount\", \"ma3\", \"mom_growth_pct\"],\n    \"rows\": out,\n    \"types\": [\"string\", \"string\", \"number\", \"number\", \"number\"],\n}\nprint(json.dumps(result, ensure_ascii=False))\n",
+        "reason": "按区域分组对月销售额做 3 期移动平均与环比增速，输出区域×月的长格式表（首月环比为空）。"
+      },
+      "expected_chart_type": "line",
+      "expected_output_schema": {
+        "columns": [
+          "region",
+          "month",
+          "amount",
+          "ma3",
+          "mom_growth_pct"
+        ],
+        "types": [
+          "string",
+          "string",
+          "number",
+          "number",
+          "number"
+        ]
+      },
+      "notes": "滚动统计+环比场景，验证 pandas rolling/pct_change 与多区域分组。"
+    },
+    {
+      "id": "SB-005",
+      "domain": "网络流量",
+      "data_source": "security",
+      "question": "检测近30天网络流量中攻击包数异常的小时时段（z-score超过2倍）",
+      "intent": "clear",
+      "candidate_tables": [
+        "network_flows"
+      ],
+      "mode": "python",
+      "why_sandbox": "按入/出站分别计算 z-score 并筛 |z|>2 的异常时段，需 numpy/pandas 统计变换。",
+      "expected_gen_queries": {
+        "queries": [
+          {
+            "data_source": "security",
+            "sql": "SELECT stat_hour, direction, bandwidth_mbps, total_packets, attack_packets FROM network_flows WHERE stat_hour >= DATE_SUB(CURDATE(), INTERVAL 30 DAY) ORDER BY stat_hour"
+          }
+        ],
+        "reason": "取近30天逐小时入/出站流量与攻击包数，供沙箱内按方向分组计算z-score识别异常时段。"
+      },
+      "expected_gen_analysis": {
+        "script": "import json\nimport pandas as pd\n\nwith open(\"/workspace/input_data.json\", \"r\", encoding=\"utf-8\") as f:\n    data = json.load(f)\n\ndf = pd.DataFrame(data[\"queries\"][0][\"rows\"], columns=data[\"queries\"][0][\"columns\"])\nfor c in (\"bandwidth_mbps\", \"total_packets\", \"attack_packets\"):\n    df[c] = pd.to_numeric(df[c])\n\nout = []\nfor direction, g in df.groupby(\"direction\"):\n    g = g.copy()\n    mu = g[\"attack_packets\"].mean()\n    sd = g[\"attack_packets\"].std(ddof=0)\n    if sd == 0:\n        continue\n    g[\"z\"] = (g[\"attack_packets\"] - mu) / sd\n    anom = g[g[\"z\"].abs() > 2].sort_values(\"z\", ascending=False)\n    for _, r in anom.head(50).iterrows():\n        out.append([\n            direction, str(r[\"stat_hour\"]), float(r[\"attack_packets\"]),\n            round(float(r[\"z\"]), 2), float(r[\"bandwidth_mbps\"]),\n        ])\n\nresult = {\n    \"columns\": [\"direction\", \"stat_hour\", \"attack_packets\", \"z_score\", \"bandwidth_mbps\"],\n    \"rows\": out,\n    \"types\": [\"string\", \"string\", \"number\", \"number\", \"number\"],\n}\nprint(json.dumps(result, ensure_ascii=False))\n",
+        "reason": "按 IN/OUT 方向分别计算攻击包数的总体 z-score，筛 |z|>2 的异常小时并按异常程度倒序，输出异常时段清单。"
+      },
+      "expected_chart_type": "bar",
+      "expected_output_schema": {
+        "columns": [
+          "direction",
+          "stat_hour",
+          "attack_packets",
+          "z_score",
+          "bandwidth_mbps"
+        ],
+        "types": [
+          "string",
+          "string",
+          "number",
+          "number",
+          "number"
+        ]
+      },
+      "notes": "异常检测场景，验证 z-score 标准化与方向分组筛选。"
+    },
+    {
+      "id": "SB-006",
+      "domain": "威胁情报",
+      "data_source": "security",
+      "question": "对恶意IP按攻击次数与置信度聚类，识别高危IP群并标注",
+      "intent": "clear",
+      "candidate_tables": [
+        "malicious_ips"
+      ],
+      "mode": "python",
+      "why_sandbox": "KMeans + 标准化 + 群体统计（含 block_status 计数），需 sklearn/pandas。",
+      "expected_gen_queries": {
+        "queries": [
+          {
+            "data_source": "security",
+            "sql": "SELECT ip, threat_type, country, confidence, attack_count, block_status FROM malicious_ips"
+          }
+        ],
+        "reason": "取全部恶意IP的攻击次数与置信度，供沙箱内标准化后KMeans聚类并统计各群特征。"
+      },
+      "expected_gen_analysis": {
+        "script": "import json\nimport pandas as pd\nfrom sklearn.preprocessing import StandardScaler\nfrom sklearn.cluster import KMeans\n\nwith open(\"/workspace/input_data.json\", \"r\", encoding=\"utf-8\") as f:\n    data = json.load(f)\n\ndf = pd.DataFrame(data[\"queries\"][0][\"rows\"], columns=data[\"queries\"][0][\"columns\"])\nfor c in (\"confidence\", \"attack_count\"):\n    df[c] = pd.to_numeric(df[c])\n\nXs = StandardScaler().fit_transform(df[[\"attack_count\", \"confidence\"]].values)\ndf[\"cluster\"] = KMeans(n_clusters=3, random_state=42, n_init=10).fit_predict(Xs)\n\ng = df.groupby(\"cluster\").agg(\n    ip_count=(\"ip\", \"count\"),\n    avg_attack_count=(\"attack_count\", \"mean\"),\n    avg_confidence=(\"confidence\", \"mean\"),\n    blocked_count=(\"block_status\", lambda s: int((s == \"blocked\").sum())),\n).reset_index()\ng[[\"avg_attack_count\", \"avg_confidence\"]] = g[[\"avg_attack_count\", \"avg_confidence\"]].round(2)\n\nidx = g[\"avg_attack_count\"].idxmax()\ng[\"tag\"] = \"normal\"\ng.loc[idx, \"tag\"] = \"high_risk\"\n\nresult = {\n    \"columns\": [\"cluster\", \"ip_count\", \"avg_attack_count\", \"avg_confidence\", \"blocked_count\", \"tag\"],\n    \"rows\": g.values.tolist(),\n    \"types\": [\"number\", \"number\", \"number\", \"number\", \"number\", \"string\"],\n}\nprint(json.dumps(result, ensure_ascii=False))\n",
+        "reason": "以攻击次数与置信度两维标准化后 KMeans(k=3) 聚类，统计各群 IP 数、平均攻击次数/置信度、已封禁数，并给平均攻击次数最高的群打 high_risk 标签。"
+      },
+      "expected_chart_type": "bar",
+      "expected_output_schema": {
+        "columns": [
+          "cluster",
+          "ip_count",
+          "avg_attack_count",
+          "avg_confidence",
+          "blocked_count",
+          "tag"
+        ],
+        "types": [
+          "number",
+          "number",
+          "number",
+          "number",
+          "number",
+          "string"
+        ]
+      },
+      "notes": "威胁聚类场景，验证 KMeans + 分组聚合 + 标签标注。"
+    }
+  ]
+}

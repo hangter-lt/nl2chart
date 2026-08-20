@@ -60,7 +60,7 @@ type OptionGenResult struct {
 
 // optionGenResult 是 OptionGen 节点要求 LLM 返回的结构化输出。
 type optionGenResult struct {
-	Display string          `json:"display"`
+	Display string               `json:"display"`
 	Option  *chart.EChartsOption `json:"option,omitempty"`
 }
 

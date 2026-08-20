@@ -79,10 +79,10 @@ func TestFetchDataNodeSuccess(t *testing.T) {
 
 	var payload struct {
 		Queries []struct {
-			Name    string    `json:"name"`
-			Columns []string  `json:"columns"`
-			Rows    [][]any   `json:"rows"`
-			Types   []string  `json:"types"`
+			Name    string   `json:"name"`
+			Columns []string `json:"columns"`
+			Rows    [][]any  `json:"rows"`
+			Types   []string `json:"types"`
 		} `json:"queries"`
 	}
 	if err := json.Unmarshal(st.ScriptInputData, &payload); err != nil {
