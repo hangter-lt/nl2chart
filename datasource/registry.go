@@ -14,7 +14,7 @@ import (
 type Source struct {
 	// Name 数据源名称（SourceConfig.Name），查询路由与限定表名的第一段。
 	Name string
-	// Type 数据源类型：mysql / postgres / clickhouse。
+	// Type 数据源类型：mysql / postgres / clickhouse / oracle。
 	Type string
 	// Meta 元数据提供者（TableMeta.Source 已按源名填充）。
 	Meta MetaProvider
@@ -132,6 +132,8 @@ func NewSource(cfg *config.SourceConfig) (*Source, error) {
 		return newPostgresSource(cfg)
 	case config.TypeClickHouse:
 		return newClickHouseSource(cfg)
+	case config.TypeOracle:
+		return newOracleSource(cfg)
 	default:
 		return nil, fmt.Errorf("datasource: unsupported type %q", cfg.Type)
 	}

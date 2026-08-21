@@ -113,6 +113,7 @@ nl2chart_eino/
 │   ├── mysql.go               #   MySQL 实现（双连接池：查询 + 元数据）
 │   ├── postgres.go            #   PostgreSQL 实现
 │   ├── clickhouse.go          #   ClickHouse 实现
+│   ├── oracle.go              #   Oracle 实现
 │   ├── whitelist.go           #   白名单表校验（whitelist_mode）
 │   ├── meta.go                #   各类型元数据读取 + 类型归一化
 │   └── executor.go            #   SQL 校验（ValidateSQL）+ 查询执行
@@ -728,7 +729,7 @@ time=... level=INFO msg="pipeline: node end" node=option_gen duration_ms=621 out
 | `sandbox.SandboxExecutor` | 只有接口定义 | B1：Docker 沙箱执行 Python 脚本，结果归一化为 QueryResult，下游零改动 |
 | `router` 节点 | 占位透传 | 接入 LLM 路由分类：SQL 直查 vs 沙箱计算 |
 | `Query.History` | 只用于澄清 | B2：对话式多轮修改图表（"换成柱状图"） |
-| `datasource` 实现 | 已支持 mysql / postgres / clickhouse（多源注册表按名路由） | 复用现有接口扩展更多数据库方言 |
+| `datasource` 实现 | 已支持 mysql / postgres / clickhouse / oracle（多源注册表按名路由） | 复用现有接口扩展更多数据库方言 |
 | `MetaProvider` | 读全表元数据 | B13：业务语义层 / 字段别名增强 |
 | 交付形态 | CLI demo | B4：HTTP API 服务（Gin），复用 `pipeline.New` |
 | `debug.log_sql` | 配置存在 | 在结果中回传 SQL（README 表格已预留） |

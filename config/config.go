@@ -69,6 +69,8 @@ const (
 	TypePostgres = "postgres"
 	// TypeClickHouse ClickHouse 数据源。
 	TypeClickHouse = "clickhouse"
+	// TypeOracle Oracle 数据源。
+	TypeOracle = "oracle"
 )
 
 // SupportedSourceTypes 支持的数据源类型集合（校验用）。
@@ -76,6 +78,7 @@ var SupportedSourceTypes = map[string]bool{
 	TypeMySQL:      true,
 	TypePostgres:   true,
 	TypeClickHouse: true,
+	TypeOracle:     true,
 }
 
 // Config 是应用总配置，对应配置文件（如 config.yaml）的顶层结构。
@@ -131,7 +134,7 @@ type ModelConfig struct {
 type SourceConfig struct {
 	// Name 数据源名称，用于限定表名（<源名>.<库名>.<表名>）与查询路由，禁止包含 "."。
 	Name string `yaml:"name"`
-	// Type 数据源类型：mysql / postgres / clickhouse。
+	// Type 数据源类型：mysql / postgres / clickhouse / oracle。
 	Type string `yaml:"type"`
 	// DSN 用于执行查询的数据库连接串。
 	DSN string `yaml:"dsn"`
@@ -407,7 +410,7 @@ func (s *SourceConfig) validate() error {
 		return errors.New("name must not contain '.' (it conflicts with qualified table name <source>.<schema>.<table>)")
 	}
 	if !SupportedSourceTypes[s.Type] {
-		return fmt.Errorf("unsupported type %q (supported: %s, %s, %s)", s.Type, TypeMySQL, TypePostgres, TypeClickHouse)
+		return fmt.Errorf("unsupported type %q (supported: %s, %s, %s, %s)", s.Type, TypeMySQL, TypePostgres, TypeClickHouse, TypeOracle)
 	}
 	if s.DSN == "" {
 		return errors.New("dsn is required")

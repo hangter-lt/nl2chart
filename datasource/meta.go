@@ -288,12 +288,13 @@ func isCategoryCandidate(c *ColumnMeta) bool {
 // 执行 SELECT DISTINCT 采样实际去重值，结果写入 SampleValues 字段。
 // 采样失败的单个列只记录警告不中断整体流程。
 func (m *MySQL) SampleCategoryValues(ctx context.Context, tables []*TableMeta, maxValues int) error {
-	return sampleCategoryValues(ctx, m.queryDB, tables, maxValues, m.timeout, m.maxConcurrency, mysqlIdent)
+	return sampleCategoryValues(ctx, m.queryDB, tables, maxValues, m.timeout, m.maxConcurrency, limitSampleQuery(mysqlIdent))
 }
 
 // sampleCategoryValues 对候选列执行 SELECT DISTINCT 采样的共享骨架，
-// 各方言提供 quote 将 schema/table/column 渲染为对应标识符。
-func sampleCategoryValues(ctx context.Context, db *sql.DB, tables []*TableMeta, maxValues int, timeout time.Duration, maxConcurrency int, quote func(schema, table, column string) string) error {
+// 各方言提供 buildQuery 将 schema/table/column 与 maxValues 渲染为对应的采样 SQL
+// （MySQL/PG/CH 用 LIMIT，Oracle 用 ROWNUM 子查询）。
+func sampleCategoryValues(ctx context.Context, db *sql.DB, tables []*TableMeta, maxValues int, timeout time.Duration, maxConcurrency int, buildQuery func(schema, table, column string, maxValues int) string) error {
 	if db == nil {
 		return nil
 	}
@@ -342,10 +343,7 @@ func sampleCategoryValues(ctx context.Context, db *sql.DB, tables []*TableMeta, 
 				return
 			}
 
-			query := fmt.Sprintf("SELECT DISTINCT %s FROM %s LIMIT %d",
-				quote("", "", cand.column.Name),
-				quote(cand.schema, cand.table, ""),
-				maxValues+1)
+			query := buildQuery(cand.schema, cand.table, cand.column.Name, maxValues)
 			qctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
 
@@ -394,4 +392,13 @@ func sampleCategoryValues(ctx context.Context, db *sql.DB, tables []*TableMeta, 
 
 	// 仅在上下文被取消时返回错误（视为灾难性中断）。
 	return ctx.Err()
+}
+
+// limitSampleQuery 生成带 LIMIT 的 DISTINCT 采样 SQL（MySQL/PG/CH 通用）。
+// quote 将 schema/table/column 渲染为对应方言的标识符。
+func limitSampleQuery(quote func(schema, table, column string) string) func(schema, table, column string, maxValues int) string {
+	return func(schema, table, column string, maxValues int) string {
+		return fmt.Sprintf("SELECT DISTINCT %s FROM %s LIMIT %d",
+			quote("", "", column), quote(schema, table, ""), maxValues+1)
+	}
 }

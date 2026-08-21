@@ -317,7 +317,7 @@ func (c *ClickHouse) Query(ctx context.Context, sqlStr string) (*QueryResult, er
 
 // SampleCategoryValues 实现对疑似分类的字符串列做 SELECT DISTINCT 采样。
 func (c *ClickHouse) SampleCategoryValues(ctx context.Context, tables []*TableMeta, maxValues int) error {
-	return sampleCategoryValues(ctx, c.queryDB, tables, maxValues, c.timeout, c.maxConcurrency, chIdent)
+	return sampleCategoryValues(ctx, c.queryDB, tables, maxValues, c.timeout, c.maxConcurrency, limitSampleQuery(chIdent))
 }
 
 // Schema 返回默认库名，用于元数据缓存文件命名与白名单裸表名回填。

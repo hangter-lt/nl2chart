@@ -336,7 +336,7 @@ func (p *Postgres) Query(ctx context.Context, sqlStr string) (*QueryResult, erro
 
 // SampleCategoryValues 实现对疑似分类的字符串列做 SELECT DISTINCT 采样。
 func (p *Postgres) SampleCategoryValues(ctx context.Context, tables []*TableMeta, maxValues int) error {
-	return sampleCategoryValues(ctx, p.queryDB, tables, maxValues, p.timeout, p.maxConcurrency, pgIdent)
+	return sampleCategoryValues(ctx, p.queryDB, tables, maxValues, p.timeout, p.maxConcurrency, limitSampleQuery(pgIdent))
 }
 
 // Schema 返回主 schema 名，用于元数据缓存文件命名与白名单裸表名回填。
