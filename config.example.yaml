@@ -6,7 +6,7 @@ model:
   temperature: 0.1              # 生成 SQL/JSON 建议低温
 
 # 数据源：唯一配置形态为 datasources 列表（无默认数据源，全部数据源同时载入并参与运算）。
-# 支持类型：mysql / postgres / clickhouse / oracle。查询必须显式声明 data_source，按声明路由执行。
+# 支持类型：mysql / postgres / clickhouse / oracle / sqlserver。查询必须显式声明 data_source，按声明路由执行。
 datasources:
   - name: metrics_ck                 # 数据源名，用于限定表名（<源名>.<库名>.<表名>）与查询路由，禁止含 "."
     type: clickhouse
@@ -36,6 +36,11 @@ datasources:
     type: oracle
     dsn: "oracle://user:password@oracle-host:1521/service"   # 纯 Go 驱动 go-ora，无需 Oracle 客户端
     schemas: ["HR"]                  # 限定元数据扫描的 schema（owner），留空时扫描当前登录用户
+
+  - name: sales_mssql                # SQL Server 数据源（schema 默认 dbo，database 由 DSN 决定）
+    type: sqlserver
+    dsn: "sqlserver://user:password@mssql-host:1433?database=sales"   # 纯 Go 驱动 go-mssqldb
+    schemas: ["dbo"]                 # 限定元数据扫描的 schema，留空枚举当前库所有用户 schema
 
 meta_cache:                    # 元数据缓存（顶层全局配置，作用于所有数据源）
   dir: "./meta"

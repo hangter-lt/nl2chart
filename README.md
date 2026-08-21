@@ -44,7 +44,7 @@
 │   └── nodes/           # clarify / nl2sql / execute / option_gen 节点
 ├── agent/               # Agent 化：Pipeline 编译为 GraphTool，挂载 Eino ADK ChatModelAgent
 ├── model/               # OpenAI 兼容 ChatModel 封装
-├── datasource/          # mysql/postgres/clickhouse/oracle 元数据读取、只读执行、SQL 校验
+├── datasource/          # mysql/postgres/clickhouse/oracle/sqlserver 元数据读取、只读执行、SQL 校验
 ├── chart/               # ECharts option 生成与校验
 ├── config/              # 配置加载（yaml + env 展开 + 校验）
 ├── docs/sample/         # 示例数据库脚本（销售/产品/订单/营销/HR 多域表）
@@ -55,7 +55,7 @@
 ## 环境要求
 
 - Go 1.21+（本项目 `go.mod` 声明 1.26.5）
-- 数据源（可选其一或多个）：MySQL 8.0+ / PostgreSQL / ClickHouse / Oracle
+- 数据源（可选其一或多个）：MySQL 8.0+ / PostgreSQL / ClickHouse / Oracle / SQL Server
 - DeepSeek（或任意 OpenAI 兼容）API Key
 
 ## 快速开始
@@ -92,7 +92,7 @@ model:
 mysql -u root -p < docs/sample/schema.sql
 ```
 
-修改 `config.yaml` 中的数据源连接。数据源采用 `datasources` 列表（唯一形态，无默认数据源），支持 mysql / postgres / clickhouse / oracle，可同时载入多个：
+修改 `config.yaml` 中的数据源连接。数据源采用 `datasources` 列表（唯一形态，无默认数据源），支持 mysql / postgres / clickhouse / oracle / sqlserver，可同时载入多个：
 
 ```yaml
 datasources:
@@ -202,7 +202,7 @@ go run ./cmd/demo -c config.yaml -agent
 | `model.name` | 模型名 | `deepseek-chat` |
 | `model.temperature` | 生成温度，建议低温 | `0.1` |
 | `datasources[].name` | 数据源名，用于限定表名（`<源名>.<库名>.<表名>`）与查询路由，禁止含 `.` | 必填 |
-| `datasources[].type` | 数据源类型（`mysql`/`postgres`/`clickhouse`/`oracle`） | `mysql` |
+| `datasources[].type` | 数据源类型（`mysql`/`postgres`/`clickhouse`/`oracle`/`sqlserver`） | `mysql` |
 | `datasources[].dsn` | 只读账号 DSN | 空（未配置则执行节点报错） |
 | `datasources[].meta_dsn` | 元数据读取 DSN（可复用主 DSN） | 空 |
 | `datasources[].schemas` | 限定元数据扫描的库，留空按各类型默认规则枚举 | 空 |

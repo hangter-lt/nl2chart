@@ -566,7 +566,7 @@ func TestValidateDatasourceErrors(t *testing.T) {
 		},
 		{
 			name:    "unknown type",
-			sources: []SourceConfig{{Name: "x", Type: "mssql", DSN: "d"}},
+			sources: []SourceConfig{{Name: "x", Type: "mongodb", DSN: "d"}},
 			wantSub: "unsupported type",
 		},
 		{
