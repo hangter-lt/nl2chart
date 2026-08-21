@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>NL2Chart Logo · 预览</title>
+<style>
+  :root {
+    --brand:        oklch(62% 0.13 250);
+    --brand-deep:   oklch(44% 0.15 250);
+    --brand-soft:   oklch(92% 0.04 250);
+    --sb-bg:        oklch(17% 0.02 250);
+    --bg:           oklch(96.5% 0.006 250);
+    --surface:      #fff;
+    --border:       oklch(89% 0.012 250);
+    --text:         oklch(25% 0.02 250);
+    --text-dim:     oklch(48% 0.02 250);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Microsoft YaHei", system-ui, sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 48px; line-height: 1.6;
+  }
+  h1 { font-size: 20px; margin-bottom: 4px; }
+  .sub { color: var(--text-dim); font-size: 13px; margin-bottom: 32px; }
+  h2 { font-size: 14px; margin: 28px 0 12px; color: var(--text-dim); font-weight: 600; }
+
+  .tiles { display: flex; gap: 16px; flex-wrap: wrap; }
+  .tile {
+    width: 180px; height: 180px; border-radius: 10px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 12px; border: 1px solid var(--border); background: var(--surface);
+  }
+  .tile.dark  { background: var(--sb-bg); border-color: oklch(100% 0 0 / 0.08); }
+  .tile.soft  { background: var(--brand-soft); }
+  .tile .cap { font-size: 12px; color: var(--text-dim); }
+  .tile.dark .cap { color: oklch(66% 0.02 250); }
+  .logo { display: block; }
+
+  .sizes { display: flex; align-items: flex-end; gap: 24px; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 10px; padding: 24px; width: fit-content; }
+  .sizes figure { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .sizes figcaption { font-size: 11px; color: var(--text-dim); }
+
+  .sidebar-demo {
+    width: 260px; background: var(--sb-bg); border-radius: 10px; padding: 16px;
+    display: flex; align-items: center; gap: 12px;
+  }
+  .sidebar-demo .name { font-size: 15px; font-weight: 650; color: oklch(93% 0.01 250); }
+  .sidebar-demo .desc { font-size: 12px; color: oklch(66% 0.02 250); }
+
+  pre {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    padding: 16px; font-size: 12.5px; overflow-x: auto; max-width: 720px;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  }
+  code { color: var(--brand-deep); }
+</style>
+</head>
+<body>
+  <h1>NL2Chart Logo 预览</h1>
+  <p class="sub">线性图标风 · 对话气泡中的文字渐变为上升柱状图 · 品牌色 oklch(62% 0.13 250)</p>
+
+  <!-- 复用符号定义：currentColor 便于在不同底色上换色 -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="nl2chart-mark" viewBox="0 0 64 64">
+      <g fill="none" stroke="currentColor" stroke-width="3.5"
+         stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20 12h24q10 0 10 10v12q0 10-10 10H24L12 53V22q0-10 8-10Z"/>
+        <path d="M22 20h20"/>
+        <path d="M25 38v-4"/>
+        <path d="M33 38v-8"/>
+        <path d="M41 38v-12"/>
+        <path d="M21 38h24"/>
+      </g>
+    </symbol>
+  </svg>
+
+  <h2>底色适配</h2>
+  <div class="tiles">
+    <div class="tile">
+      <svg class="logo" width="88" height="88" style="color:var(--brand)"><use href="#nl2chart-mark"/></svg>
+      <span class="cap">浅色底 · 品牌蓝</span>
+    </div>
+    <div class="tile soft">
+      <svg class="logo" width="88" height="88" style="color:var(--brand-deep)"><use href="#nl2chart-mark"/></svg>
+      <span class="cap">品牌浅底 · 深蓝</span>
+    </div>
+    <div class="tile dark">
+      <svg class="logo" width="88" height="88" style="color:#fff"><use href="#nl2chart-mark"/></svg>
+      <span class="cap">深色侧栏 · 白色</span>
+    </div>
+    <div class="tile dark">
+      <svg class="logo" width="88" height="88" style="color:var(--brand)"><use href="#nl2chart-mark"/></svg>
+      <span class="cap">深色侧栏 · 品牌蓝</span>
+    </div>
+  </div>
+
+  <h2>小尺寸可读性（favicon 场景）</h2>
+  <div class="sizes">
+    <figure><svg width="64" height="64" style="color:var(--brand)"><use href="#nl2chart-mark"/></svg><figcaption>64px</figcaption></figure>
+    <figure><svg width="40" height="40" style="color:var(--brand)"><use href="#nl2chart-mark"/></svg><figcaption>40px</figcaption></figure>
+    <figure><svg width="24" height="24" style="color:var(--brand)"><use href="#nl2chart-mark"/></svg><figcaption>24px</figcaption></figure>
+    <figure><svg width="16" height="16" style="color:var(--brand)"><use href="#nl2chart-mark"/></svg><figcaption>16px</figcaption></figure>
+  </div>
+
+  <h2>侧栏品牌区效果</h2>
+  <div class="sidebar-demo">
+    <svg width="36" height="36" style="color:#fff"><use href="#nl2chart-mark"/></svg>
+    <div>
+      <div class="name">NL2Chart</div>
+      <div class="desc">自然语言数据分析</div>
+    </div>
+  </div>
+
+  <h2>接入方式（可选）</h2>
+  <pre><code>&lt;!-- web/index.html：作为 favicon --&gt;
+&lt;link rel="icon" type="image/svg+xml" href="/logo.svg" /&gt;
+
+&lt;!-- web/src/components/TaskList.tsx：替换占位的 "NL" 文字 --&gt;
+&lt;img className="brand-mark" src="/logo.svg" alt="NL2Chart" width="36" height="36" /&gt;</code></pre>
+</body>
+</html>

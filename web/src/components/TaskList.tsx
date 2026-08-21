@@ -15,7 +15,7 @@ export default function TaskList({ conversations, currentId, onSelect, onNew, on
   return (
     <aside className="sidebar" aria-label="会话列表">
       <div className="sidebar-head">
-        <div className="brand-mark">NL</div>
+        <img className="brand-mark" src="/logo-light.svg" alt="NL2Chart" width={36} height={36} />
         <div>
           <div className="brand-name">NL2Chart</div>
           <div className="brand-sub">自然语言数据分析</div>

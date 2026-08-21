@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="NL2Chart logo">
+  <title>NL2Chart logo（深色底白色描边版）</title>
+  <!-- NL2Chart 线性图标风 logo 深色底版本：白色描边，外部线条加粗；浅色底/ favicon 见 logo.svg -->
+  <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+    <!-- 对话气泡（含左下尾巴，单一路径），外部线条加粗 -->
+    <path d="M20 12h24q10 0 10 10v12q0 10-10 10H24L12 53V22q0-10 8-10Z" stroke-width="4.5"/>
+    <!-- 自然语言：一行文字 -->
+    <path d="M22 20h20" stroke-width="3.5"/>
+    <!-- 图表：三根上升柱 + 坐标轴 -->
+    <path d="M25 38v-4" stroke-width="3.5"/>
+    <path d="M33 38v-8" stroke-width="3.5"/>
+    <path d="M41 38v-12" stroke-width="3.5"/>
+    <path d="M21 38h24" stroke-width="3.5"/>
+  </g>
+</svg>
