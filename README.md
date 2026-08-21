@@ -196,6 +196,7 @@ go run ./cmd/demo -c config.yaml -agent
 
 | 配置项 | 说明 | 默认值 |
 | --- | --- | --- |
+| `environment` | 运行环境：`production`（数据源账号必须只读，初始化时探测并拦截写权限）/ `test`（跳过只读校验） | `production` |
 | `model.provider` | 模型供应商（openai-compatible） | `openai-compatible` |
 | `model.base_url` | OpenAI 兼容端点 | `https://api.deepseek.com/v1` |
 | `model.api_key` | API Key，支持 `${ENV}` 展开 | 必填 |
@@ -238,6 +239,7 @@ go run ./cmd/demo -c config.yaml -agent
 - **表以限定名呈现**：表在 prompt 中以 `<源名>.<库名>.<表名>` 呈现；生成的 SQL 表引用使用声明源本地方言名（不加源前缀），并在输出中声明 `data_source`。
 - **LLM 输出契约**：nl2sql 输出 `{"data_source","sql","reason"}`；gen_queries 输出 `{"queries":[{"data_source","sql"}],"reason"}`。
 - **白名单模式**：`whitelist_mode=true` 时，仅 `include_tables` 内的表可被系统查询（元数据收敛 + 查询期强制校验双保险）。条目格式：`schema.table` / `schema.*` / `*` / 裸 `table`。
+- **生产环境只读账号**：`environment=production`（默认）时，初始化每个数据源都会探测其连接账号的授权信息，检测到 `INSERT/UPDATE/DELETE/CREATE/ALTER/DROP` 等写权限即启动失败。本地联调可使用 `environment=test` 跳过该校验。
 - **旧 `datasource:` 单源块已废弃**（有意的 BREAKING 变更）：配置校验会报错并提示迁移，请改为 `datasources:` 列表，并补上 `name` 与 `type` 字段。
 - **沙箱断网**：Python 沙箱强制 `--network none` 完全断网，不暴露任何数据库连接凭据。
 

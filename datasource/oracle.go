@@ -347,6 +347,19 @@ func (o *Oracle) Query(ctx context.Context, sqlStr string) (*QueryResult, error)
 	return execQuery(ctx, o.queryDB, sqlStr, o.maxRows, o.timeout, classifyOracleDataType)
 }
 
+// VerifyReadOnly 探测当前查询账号是否只读：持有任一 ANY TABLE 写权限或对象级
+// 写权限即返回错误（精确匹配，避免误报 CREATE SESSION 等正常登录权限）。
+func (o *Oracle) VerifyReadOnly(ctx context.Context) error {
+	if err := verifyReadOnlyViaQuery(ctx, o.queryDB,
+		"SELECT PRIVILEGE FROM SESSION_PRIVS WHERE PRIVILEGE IN ('INSERT ANY TABLE','UPDATE ANY TABLE','DELETE ANY TABLE','CREATE ANY TABLE','ALTER ANY TABLE','DROP ANY TABLE')",
+		[]string{"INSERT ANY TABLE", "UPDATE ANY TABLE", "DELETE ANY TABLE", "CREATE ANY TABLE", "ALTER ANY TABLE", "DROP ANY TABLE"}); err != nil {
+		return err
+	}
+	return verifyReadOnlyViaQuery(ctx, o.queryDB,
+		"SELECT PRIVILEGE FROM USER_TAB_PRIVS WHERE PRIVILEGE IN ('INSERT','UPDATE','DELETE','ALTER')",
+		[]string{"INSERT", "UPDATE", "DELETE", "ALTER"})
+}
+
 // oracleSampleQuery 生成 Oracle 的 DISTINCT 采样 SQL：外层用 ROWNUM 截断，
 // 内层先 DISTINCT 去重以保证截断的是去重后的行数。
 func oracleSampleQuery(schema, table, column string, maxValues int) string {

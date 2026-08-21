@@ -334,6 +334,25 @@ func (p *Postgres) Query(ctx context.Context, sqlStr string) (*QueryResult, erro
 	return execQuery(ctx, p.queryDB, sqlStr, p.maxRows, p.timeout, classifyPGDataType)
 }
 
+// VerifyReadOnly 探测当前查询账号是否只读：超级用户或持有表/列级写权限即返回错误。
+func (p *Postgres) VerifyReadOnly(ctx context.Context) error {
+	if err := verifyReadOnlyViaQuery(ctx, p.queryDB,
+		"SELECT rolsuper FROM pg_roles WHERE rolname = current_user",
+		[]string{"TRUE"}); err != nil {
+		return err
+	}
+	if err := verifyReadOnlyViaQuery(ctx, p.queryDB,
+		"SELECT EXISTS (SELECT 1 FROM information_schema.role_table_grants "+
+			"WHERE grantee = current_user AND privilege_type IN ('INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'))",
+		[]string{"TRUE"}); err != nil {
+		return err
+	}
+	return verifyReadOnlyViaQuery(ctx, p.queryDB,
+		"SELECT EXISTS (SELECT 1 FROM information_schema.role_column_grants "+
+			"WHERE grantee = current_user AND privilege_type IN ('INSERT','UPDATE','REFERENCES'))",
+		[]string{"TRUE"})
+}
+
 // SampleCategoryValues 实现对疑似分类的字符串列做 SELECT DISTINCT 采样。
 func (p *Postgres) SampleCategoryValues(ctx context.Context, tables []*TableMeta, maxValues int) error {
 	return sampleCategoryValues(ctx, p.queryDB, tables, maxValues, p.timeout, p.maxConcurrency, limitSampleQuery(pgIdent))

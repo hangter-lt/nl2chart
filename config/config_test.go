@@ -79,6 +79,12 @@ func TestLoadAppliesDefaults(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 
+	if cfg.Environment != EnvProduction {
+		t.Errorf("environment = %q, want %q", cfg.Environment, EnvProduction)
+	}
+	if !cfg.IsProduction() {
+		t.Error("IsProduction() should be true for default environment")
+	}
 	if cfg.Model.Provider != DefaultProvider {
 		t.Errorf("provider = %q, want %q", cfg.Model.Provider, DefaultProvider)
 	}
@@ -632,5 +638,47 @@ func TestValidateLegacyBlock(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "datasource") {
 		t.Errorf("error %q should mention datasource", err.Error())
+	}
+}
+
+// TestLoadEnvironmentExplicit 验证 environment: test 被正确解析为非生产环境。
+func TestLoadEnvironmentExplicit(t *testing.T) {
+	path := writeTempConfig(t, "environment: test\n"+minimalModel+minimalDatasource)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Environment != EnvTest {
+		t.Errorf("environment = %q, want %q", cfg.Environment, EnvTest)
+	}
+	if cfg.IsProduction() {
+		t.Error("IsProduction() should be false for test environment")
+	}
+}
+
+// TestLoadEnvironmentProduction 验证 environment: production 被解析为生产环境。
+func TestLoadEnvironmentProduction(t *testing.T) {
+	path := writeTempConfig(t, "environment: production\n"+minimalModel+minimalDatasource)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Environment != EnvProduction {
+		t.Errorf("environment = %q, want %q", cfg.Environment, EnvProduction)
+	}
+	if !cfg.IsProduction() {
+		t.Error("IsProduction() should be true for production environment")
+	}
+}
+
+// TestValidateEnvironmentInvalid 验证非法 environment 取值被校验拒绝。
+func TestValidateEnvironmentInvalid(t *testing.T) {
+	path := writeTempConfig(t, "environment: staging\n"+minimalModel+minimalDatasource)
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("Load with invalid environment should fail, got nil error")
+	}
+	if !strings.Contains(err.Error(), "environment") {
+		t.Errorf("error %q should mention environment", err.Error())
 	}
 }

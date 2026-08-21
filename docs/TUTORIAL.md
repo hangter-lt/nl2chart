@@ -556,6 +556,7 @@ func Load(path string) (*Config, error) {
 
 | 配置项 | 说明 | 默认值 |
 |---|---|---|
+| `environment` | 运行环境：`production`（只读账号强制校验）/ `test`（跳过校验） | `production` |
 | `model.provider` | 供应商（openai-compatible 等） | `openai-compatible` |
 | `model.base_url` / `api_key` / `name` / `temperature` | 模型接入 | api_key 必填 |
 | `datasources[].dsn` / `meta_dsn` | 只读 DSN / 元数据 DSN | 空 |

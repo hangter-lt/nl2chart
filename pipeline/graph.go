@@ -533,7 +533,7 @@ func buildRegistry(cfg *config.Config, deps Dependencies) (*datasource.Registry,
 	}
 	registry := datasource.NewRegistry()
 	for i := range cfg.Datasources {
-		src, err := datasource.NewSource(&cfg.Datasources[i])
+		src, err := datasource.NewSource(&cfg.Datasources[i], cfg.Environment)
 		if err != nil {
 			return nil, fmt.Errorf("pipeline: create datasource: %w", err)
 		}

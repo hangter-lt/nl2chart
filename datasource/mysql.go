@@ -157,6 +157,12 @@ func (m *MySQL) Query(ctx context.Context, sqlStr string) (*QueryResult, error) 
 	return execQuery(ctx, m.queryDB, sqlStr, m.maxRows, m.timeout, classifyDataType)
 }
 
+// VerifyReadOnly 探测当前查询账号是否只读：SHOW GRANTS 中若含写权限关键字则返回错误。
+func (m *MySQL) VerifyReadOnly(ctx context.Context) error {
+	return verifyReadOnlyViaQuery(ctx, m.queryDB, "SHOW GRANTS FOR CURRENT_USER()",
+		[]string{"INSERT", "UPDATE", "DELETE", "CREATE", "ALTER", "DROP", "REFERENCES", "INDEX", "ALL"})
+}
+
 // mysqlIdent 将 schema/table/column 渲染为 MySQL 标识符（反引号包裹），
 // 用于采样等动态 SQL 的标识符安全引用。
 func mysqlIdent(schema, table, column string) string {

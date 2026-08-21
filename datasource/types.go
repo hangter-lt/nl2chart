@@ -101,6 +101,13 @@ type Executor interface {
 	Query(ctx context.Context, sql string) (*QueryResult, error)
 }
 
+// ReadOnlyVerifier 提供运行时只读权限探测能力。生产环境下数据源初始化时调用，
+// 若探测到数据库账号具备写/编辑权限则返回错误（初始化失败，禁止使用该数据源）。
+type ReadOnlyVerifier interface {
+	// VerifyReadOnly 探测当前连接账号是否只读，检测到写权限时返回错误。
+	VerifyReadOnly(ctx context.Context) error
+}
+
 // TableManifest 是表的轻量级头信息，用于 clarify 阶段判断意图清晰度与候选表选择，
 // 不包含完整列结构以减少 token 消耗。
 type TableManifest struct {

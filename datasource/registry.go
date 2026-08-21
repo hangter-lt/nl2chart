@@ -1,6 +1,7 @@
 package datasource
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -121,24 +122,45 @@ func (r *Registry) Close() error {
 //   - 按类型实例化方言数据源（MetaProvider + Executor）；
 //   - 白名单模式下将 Executor 包装为 WhitelistExecutor（执行期表引用强制校验）；
 //   - 元数据侧由 MetaCache 在加载时做白名单收敛（MetaCacheSet 构造阶段）。
-func NewSource(cfg *config.SourceConfig) (*Source, error) {
+// environment 为 config.EnvProduction / config.EnvTest：production（含空值）时
+// 会运行时探测数据库账号是否只读，检测到写权限即返回错误（禁止使用）。
+func NewSource(cfg *config.SourceConfig, environment string) (*Source, error) {
 	if cfg == nil {
 		return nil, errors.New("datasource: config is nil")
 	}
+	var (
+		src *Source
+		err error
+	)
 	switch cfg.Type {
 	case config.TypeMySQL:
-		return newMySQLSource(cfg)
+		src, err = newMySQLSource(cfg)
 	case config.TypePostgres:
-		return newPostgresSource(cfg)
+		src, err = newPostgresSource(cfg)
 	case config.TypeClickHouse:
-		return newClickHouseSource(cfg)
+		src, err = newClickHouseSource(cfg)
 	case config.TypeOracle:
-		return newOracleSource(cfg)
+		src, err = newOracleSource(cfg)
 	case config.TypeSQLServer:
-		return newSQLServerSource(cfg)
+		src, err = newSQLServerSource(cfg)
 	default:
 		return nil, fmt.Errorf("datasource: unsupported type %q", cfg.Type)
 	}
+	if err != nil {
+		return nil, err
+	}
+
+	// 生产环境（非 test）强制只读账号：初始化时探测写权限，命中即启动失败。
+	if environment != config.EnvTest {
+		v, ok := src.Meta.(ReadOnlyVerifier)
+		if !ok {
+			return nil, fmt.Errorf("datasource %q: production environment requires read-only verification but type does not support it", cfg.Name)
+		}
+		if err := v.VerifyReadOnly(context.Background()); err != nil {
+			return nil, fmt.Errorf("datasource %q: production environment requires a read-only database account: %w", cfg.Name, err)
+		}
+	}
+	return src, nil
 }
 
 // buildSource 组装 Source 的公共骨架：解析白名单并包装执行器。

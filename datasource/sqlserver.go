@@ -340,6 +340,23 @@ func (s *SQLServer) Query(ctx context.Context, sqlStr string) (*QueryResult, err
 	return execQuery(ctx, s.queryDB, sqlStr, s.maxRows, s.timeout, classifySQLServerDataType)
 }
 
+// VerifyReadOnly 探测当前查询账号是否只读：sysadmin 角色或服务器/库级写权限即返回错误。
+func (s *SQLServer) VerifyReadOnly(ctx context.Context) error {
+	if err := verifyReadOnlyViaQuery(ctx, s.queryDB,
+		"SELECT IS_SRVROLEMEMBER('sysadmin')",
+		[]string{"1"}); err != nil {
+		return err
+	}
+	if err := verifyReadOnlyViaQuery(ctx, s.queryDB,
+		"SELECT permission_name FROM sys.fn_my_permissions(NULL, 'SERVER')",
+		[]string{"INSERT", "UPDATE", "DELETE", "ALTER", "CREATE", "CONTROL", "REFERENCES"}); err != nil {
+		return err
+	}
+	return verifyReadOnlyViaQuery(ctx, s.queryDB,
+		"SELECT permission_name FROM sys.fn_my_permissions(DB_NAME(), 'DATABASE')",
+		[]string{"INSERT", "UPDATE", "DELETE", "ALTER", "CREATE", "CONTROL", "REFERENCES"})
+}
+
 // sqlserverSampleQuery 生成 SQL Server 的 DISTINCT 采样 SQL：外层用 TOP 截断，
 // 内层先 DISTINCT 去重以保证截断的是去重后的行数。
 func sqlserverSampleQuery(schema, table, column string, maxValues int) string {

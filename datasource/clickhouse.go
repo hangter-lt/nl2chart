@@ -315,6 +315,12 @@ func (c *ClickHouse) Query(ctx context.Context, sqlStr string) (*QueryResult, er
 	return execQuery(ctx, c.queryDB, sqlStr, c.maxRows, c.timeout, classifyCHDataType)
 }
 
+// VerifyReadOnly 探测当前查询账号是否只读：SHOW GRANTS 中若含写权限关键字则返回错误。
+func (c *ClickHouse) VerifyReadOnly(ctx context.Context) error {
+	return verifyReadOnlyViaQuery(ctx, c.queryDB, "SHOW GRANTS",
+		[]string{"INSERT", "ALTER", "CREATE", "DROP", "OPTIMIZE", "TRUNCATE", "ALL"})
+}
+
 // SampleCategoryValues 实现对疑似分类的字符串列做 SELECT DISTINCT 采样。
 func (c *ClickHouse) SampleCategoryValues(ctx context.Context, tables []*TableMeta, maxValues int) error {
 	return sampleCategoryValues(ctx, c.queryDB, tables, maxValues, c.timeout, c.maxConcurrency, limitSampleQuery(chIdent))

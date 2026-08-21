@@ -1,3 +1,7 @@
+# 运行环境：production（生产，数据源账号必须只读，初始化时探测并拦截写权限）
+#          / test（测试，跳过只读校验，便于本地联调）
+environment: production
+
 model:
   provider: openai-compatible   # OpenAI 兼容端点接入 DeepSeek
   base_url: https://api.deepseek.com/v1

@@ -61,6 +61,14 @@ const (
 	DefaultServerDataDir = "./data"
 )
 
+// 运行环境取值。
+const (
+	// EnvProduction 生产环境：数据源账号必须只读，初始化时探测并拦截写权限。
+	EnvProduction = "production"
+	// EnvTest 测试环境：不做只读校验，便于本地联调。
+	EnvTest = "test"
+)
+
 // 支持的数据源类型。
 const (
 	// TypeMySQL MySQL 数据源。
@@ -86,6 +94,9 @@ var SupportedSourceTypes = map[string]bool{
 
 // Config 是应用总配置，对应配置文件（如 config.yaml）的顶层结构。
 type Config struct {
+	// Environment 运行环境：production / test。production 下数据源必须为只读账号
+	// （初始化时运行时探测并拦截写权限），test 跳过只读校验。
+	Environment string `yaml:"environment"`
 	// Model 大语言模型相关配置。
 	Model ModelConfig `yaml:"model"`
 	// Datasources 数据源配置列表（唯一数据源形态）：全部数据源同时载入并参与运算，无默认数据源。
@@ -286,6 +297,9 @@ func Load(path string) (*Config, error) {
 
 // applyDefaults 为未显式配置的字段填充默认值。
 func (c *Config) applyDefaults() {
+	if c.Environment == "" {
+		c.Environment = EnvProduction
+	}
 	if c.Model.Provider == "" {
 		c.Model.Provider = DefaultProvider
 	}
@@ -370,8 +384,17 @@ func (c *Config) expandEnv() {
 	c.Model.APIKey = os.Expand(c.Model.APIKey, os.Getenv)
 }
 
+// IsProduction 报告当前是否为生产环境：非 test 一律按生产处理（空值亦视为生产，
+// 兼容直接构造 Config 而未走 applyDefaults 的调用方）。
+func (c *Config) IsProduction() bool {
+	return c.Environment != EnvTest
+}
+
 // Validate 校验配置的必填项与取值合法性。
 func (c *Config) Validate() error {
+	if c.Environment != "" && c.Environment != EnvProduction && c.Environment != EnvTest {
+		return fmt.Errorf("environment must be %q or %q, got %q", EnvProduction, EnvTest, c.Environment)
+	}
 	if c.Model.APIKey == "" {
 		return errors.New("model.api_key is empty (set it in config.yaml or export the env var, e.g. DEEPSEEK_API_KEY)")
 	}
