@@ -456,7 +456,9 @@ export default function ChatMessage({ group, streaming = false, streamId = null 
   if (role === 'tool' && first && ['option', 'table', 'raw', 'clarification'].includes(first.kind ?? '')) {
     return (
       <div className="msg-row assistant">
-        <div className="msg-avatar assistant">NL</div>
+        <div className="msg-avatar assistant">
+          <img src="/logo.svg" alt="NL2Chart" width={30} height={30} />
+        </div>
         <div className="msg-body">
           {group.map((m) => renderContent(m, streaming, streamId, hasText))}
           <StepsList steps={steps} />
@@ -479,7 +481,13 @@ export default function ChatMessage({ group, streaming = false, streamId = null 
   const isUser = role === 'user';
   return (
     <div className={`msg-row ${isUser ? 'user' : 'assistant'}`}>
-      <div className={`msg-avatar ${isUser ? 'user' : 'assistant'}`}>{isUser ? '我' : 'NL'}</div>
+      {isUser ? (
+        <div className="msg-avatar user">我</div>
+      ) : (
+        <div className="msg-avatar assistant">
+          <img src="/logo.svg" alt="NL2Chart" width={30} height={30} />
+        </div>
+      )}
       <div className="msg-body">
         {/* 内容统一渲染在气泡内：文本、结果（表格/图表）在前，处理步骤收敛到尾部的流程块，
             节点信息位于结果卡片之下 */}
