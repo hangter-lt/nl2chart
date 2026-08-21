@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -50,8 +51,9 @@ func NewMySQL(cfg *config.SourceConfig) (*MySQL, error) {
 		return nil, fmt.Errorf("mysql: datasource.dsn is empty")
 	}
 
-	// 归一化查询 DSN：强制开启 ParseTime，使 DATETIME/TIMESTAMP 列能被扫描为 time.Time。
-	queryDSN, err := normalizeDSN(cfg.DSN)
+	// 归一化查询 DSN：强制开启 ParseTime，使 DATETIME/TIMESTAMP 列能被扫描为 time.Time，
+	// 并注入建立连接与网络读写的兜底超时。
+	queryDSN, err := normalizeDSN(cfg.DSN, resolveConnectTimeout(cfg), resolveReadTimeout(cfg))
 	if err != nil {
 		return nil, fmt.Errorf("mysql: parse datasource.dsn: %w", err)
 	}
@@ -64,7 +66,7 @@ func NewMySQL(cfg *config.SourceConfig) (*MySQL, error) {
 	// 元数据 DSN 默认复用查询 DSN，仅当显式配置且与查询 DSN 不同时才建立独立连接。
 	metaDSN := queryDSN
 	if cfg.MetaDSN != "" && cfg.MetaDSN != cfg.DSN {
-		metaDSN, err = normalizeDSN(cfg.MetaDSN)
+		metaDSN, err = normalizeDSN(cfg.MetaDSN, resolveConnectTimeout(cfg), resolveReadTimeout(cfg))
 		if err != nil {
 			queryDB.Close()
 			return nil, fmt.Errorf("mysql: parse datasource.meta_dsn: %w", err)
@@ -90,10 +92,7 @@ func NewMySQL(cfg *config.SourceConfig) (*MySQL, error) {
 	if maxRows <= 0 {
 		maxRows = config.DefaultMaxRows
 	}
-	timeout := time.Duration(cfg.QueryTimeout)
-	if timeout <= 0 {
-		timeout = config.DefaultQueryTimeout
-	}
+	timeout := resolveQueryTimeout(cfg)
 	maxConcurrency := cfg.MaxConcurrency
 	if maxConcurrency <= 0 {
 		maxConcurrency = config.DefaultMaxConcurrency
@@ -113,8 +112,9 @@ func NewMySQL(cfg *config.SourceConfig) (*MySQL, error) {
 	}, nil
 }
 
-// normalizeDSN 解析 DSN 并强制开启 ParseTime，保证时间列能被扫描为 time.Time 而非原始字节。
-func normalizeDSN(dsn string) (string, error) {
+// normalizeDSN 解析 DSN 并强制开启 ParseTime，同时注入建立连接与网络读写超时，
+// 保证时间列能被扫描为 time.Time 而非原始字节。
+func normalizeDSN(dsn string, connectTimeout, readTimeout time.Duration) (string, error) {
 	cfg, err := mysql.ParseDSN(dsn)
 	if err != nil {
 		return "", err
@@ -122,7 +122,25 @@ func normalizeDSN(dsn string) (string, error) {
 	if !cfg.ParseTime {
 		cfg.ParseTime = true
 	}
+	if connectTimeout > 0 {
+		cfg.Timeout = connectTimeout
+	}
+	if readTimeout > 0 {
+		cfg.ReadTimeout = readTimeout
+		cfg.WriteTimeout = readTimeout
+	}
 	return cfg.FormatDSN(), nil
+}
+
+// setQueryParamFold 以大小写不敏感的方式写入 URL 查询参数，覆盖同名键。
+func setQueryParamFold(q url.Values, key, value string) {
+	upper := strings.ToUpper(key)
+	for k := range q {
+		if strings.ToUpper(k) == upper {
+			delete(q, k)
+		}
+	}
+	q.Set(key, value)
 }
 
 // applyPool 为连接池设置并发上限与连接生命周期。

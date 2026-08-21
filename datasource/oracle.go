@@ -46,14 +46,23 @@ func NewOracle(cfg *config.SourceConfig) (*Oracle, error) {
 		return nil, fmt.Errorf("oracle: datasource.dsn is empty")
 	}
 
-	queryDB, err := sql.Open("oracle", cfg.DSN)
+	queryDSN, err := oracleDSN(cfg.DSN, resolveConnectTimeout(cfg))
+	if err != nil {
+		return nil, fmt.Errorf("oracle: parse datasource.dsn: %w", err)
+	}
+
+	queryDB, err := sql.Open("oracle", queryDSN)
 	if err != nil {
 		return nil, fmt.Errorf("oracle: open query database: %w", err)
 	}
 
-	metaDSN := cfg.DSN
+	metaDSN := queryDSN
 	if cfg.MetaDSN != "" && cfg.MetaDSN != cfg.DSN {
-		metaDSN = cfg.MetaDSN
+		metaDSN, err = oracleDSN(cfg.MetaDSN, resolveConnectTimeout(cfg))
+		if err != nil {
+			queryDB.Close()
+			return nil, fmt.Errorf("oracle: parse datasource.meta_dsn: %w", err)
+		}
 	}
 	metaDB, err := sql.Open("oracle", metaDSN)
 	if err != nil {
@@ -65,10 +74,7 @@ func NewOracle(cfg *config.SourceConfig) (*Oracle, error) {
 	if maxRows <= 0 {
 		maxRows = config.DefaultMaxRows
 	}
-	timeout := time.Duration(cfg.QueryTimeout)
-	if timeout <= 0 {
-		timeout = config.DefaultQueryTimeout
-	}
+	timeout := resolveQueryTimeout(cfg)
 	maxConcurrency := cfg.MaxConcurrency
 	if maxConcurrency <= 0 {
 		maxConcurrency = config.DefaultMaxConcurrency
@@ -96,6 +102,21 @@ func NewOracle(cfg *config.SourceConfig) (*Oracle, error) {
 		timeout:        timeout,
 		maxConcurrency: maxConcurrency,
 	}, nil
+}
+
+// oracleDSN 将建立连接超时注入到 go-ora 的 URL 连接串中。
+func oracleDSN(dsn string, connectTimeout time.Duration) (string, error) {
+	if connectTimeout <= 0 {
+		return dsn, nil
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		return "", err
+	}
+	q := u.Query()
+	setQueryParamFold(q, "CONNECT TIMEOUT", strconv.Itoa(int(connectTimeout.Seconds())))
+	u.RawQuery = q.Encode()
+	return u.String(), nil
 }
 
 // newOracleSource 构建 Oracle 数据源 Source 实例（含白名单包装）。

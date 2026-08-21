@@ -33,6 +33,30 @@ var (
 	leadingWordRe = regexp.MustCompile(`^[A-Za-z_]+`)
 )
 
+// resolveQueryTimeout 返回数据源的单次查询超时，未配置时回退默认值。
+func resolveQueryTimeout(cfg *config.SourceConfig) time.Duration {
+	if t := time.Duration(cfg.QueryTimeout); t > 0 {
+		return t
+	}
+	return config.DefaultQueryTimeout
+}
+
+// resolveConnectTimeout 返回建立连接的超时，未配置时回退默认值。
+func resolveConnectTimeout(cfg *config.SourceConfig) time.Duration {
+	if t := time.Duration(cfg.ConnectTimeout); t > 0 {
+		return t
+	}
+	return config.DefaultConnectTimeout
+}
+
+// resolveReadTimeout 返回网络读写兜底超时，未配置时取查询超时加缓冲。
+func resolveReadTimeout(cfg *config.SourceConfig) time.Duration {
+	if t := time.Duration(cfg.ReadTimeout); t > 0 {
+		return t
+	}
+	return resolveQueryTimeout(cfg) + config.DefaultReadTimeoutBuffer
+}
+
 // ValidateSQL 校验 SQL 是否为合法的只读查询：仅允许以 SELECT/WITH/SHOW 开头，
 // 不允许包含危险关键字，也不允许多条语句。
 func ValidateSQL(raw string) error {

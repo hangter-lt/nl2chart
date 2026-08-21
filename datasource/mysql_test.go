@@ -20,7 +20,7 @@ func TestNormalizeDSN(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, err := normalizeDSN(c.dsn)
+			got, err := normalizeDSN(c.dsn, 0, 0)
 			if err != nil {
 				t.Fatalf("normalizeDSN(%q): %v", c.dsn, err)
 			}
@@ -41,9 +41,30 @@ func TestNormalizeDSN(t *testing.T) {
 // TestNormalizeDSNInvalid 验证非法 DSN 返回错误
 func TestNormalizeDSNInvalid(t *testing.T) {
 	for _, dsn := range []string{"user:pass@tcp(localhost:3306)", "://not-a-dsn"} {
-		if _, err := normalizeDSN(dsn); err == nil {
+		if _, err := normalizeDSN(dsn, 0, 0); err == nil {
 			t.Errorf("normalizeDSN(%q) should fail, got nil error", dsn)
 		}
+	}
+}
+
+// TestNormalizeDSNTimeout 验证建立连接与网络读写超时被写入 DSN。
+func TestNormalizeDSNTimeout(t *testing.T) {
+	got, err := normalizeDSN("user:pass@tcp(127.0.0.1:3306)/sales", 2*time.Second, 7*time.Second)
+	if err != nil {
+		t.Fatalf("normalizeDSN: %v", err)
+	}
+	parsed, err := mysql.ParseDSN(got)
+	if err != nil {
+		t.Fatalf("re-parse normalized DSN %q: %v", got, err)
+	}
+	if parsed.Timeout != 2*time.Second {
+		t.Errorf("Timeout = %v, want 2s", parsed.Timeout)
+	}
+	if parsed.ReadTimeout != 7*time.Second {
+		t.Errorf("ReadTimeout = %v, want 7s", parsed.ReadTimeout)
+	}
+	if parsed.WriteTimeout != 7*time.Second {
+		t.Errorf("WriteTimeout = %v, want 7s", parsed.WriteTimeout)
 	}
 }
 

@@ -24,7 +24,7 @@ func writeTempConfig(t *testing.T, content string) string {
 const minimalModel = "model:\n  api_key: fake-key\n  base_url: https://api.example.com\n"
 
 // minimalDatasource 返回一个满足校验的单个数据源 YAML 片段。
-const minimalDatasource = "datasources:\n  - name: demo\n    type: mysql\n    dsn: \"user:pass@tcp(127.0.0.1:3306)/demo\"\n"
+const minimalDatasource = "datasources:\n  - name: demo\n    type: mysql\n    dsn: \"user:pass@tcp(127.0.0.1:3306)/demo\"\n    query_timeout: 30s\n"
 
 // TestDurationUnmarshal 验证合法的时长字符串可被解析为 Duration
 func TestDurationUnmarshal(t *testing.T) {
@@ -101,6 +101,12 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	if time.Duration(ds.QueryTimeout) != DefaultQueryTimeout {
 		t.Errorf("query_timeout = %v, want %v", time.Duration(ds.QueryTimeout), DefaultQueryTimeout)
 	}
+	if time.Duration(ds.ConnectTimeout) != DefaultConnectTimeout {
+		t.Errorf("connect_timeout = %v, want %v", time.Duration(ds.ConnectTimeout), DefaultConnectTimeout)
+	}
+	if time.Duration(ds.ReadTimeout) != DefaultQueryTimeout+DefaultReadTimeoutBuffer {
+		t.Errorf("read_timeout = %v, want %v", time.Duration(ds.ReadTimeout), DefaultQueryTimeout+DefaultReadTimeoutBuffer)
+	}
 	if ds.MaxConcurrency != DefaultMaxConcurrency {
 		t.Errorf("max_concurrency = %d, want %d", ds.MaxConcurrency, DefaultMaxConcurrency)
 	}
@@ -156,7 +162,7 @@ func TestLoadAppliesDefaults(t *testing.T) {
 
 // TestLoadMultiDatasource 验证多数据源（mysql/postgres/clickhouse 各一）同时加载成功
 func TestLoadMultiDatasource(t *testing.T) {
-	path := writeTempConfig(t, minimalModel+`
+	path := writeTempConfig(t, "environment: test\n"+minimalModel+`
 datasources:
   - name: sales_pg
     type: postgres
@@ -531,7 +537,7 @@ func TestValidate(t *testing.T) {
 
 	cfg := &Config{
 		Model:       ModelConfig{APIKey: "k", BaseURL: "http://x"},
-		Datasources: []SourceConfig{{Name: "demo", Type: TypeMySQL, DSN: "d"}},
+		Datasources: []SourceConfig{{Name: "demo", Type: TypeMySQL, DSN: "d", QueryTimeout: Duration(DefaultQueryTimeout)}},
 	}
 	if err := cfg.Validate(); err != nil {
 		t.Errorf("Validate of minimal valid config: %v", err)
@@ -603,7 +609,7 @@ func TestValidateDatasourceErrors(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			cfg := &Config{Model: ModelConfig{APIKey: "k", BaseURL: "http://x"}, Datasources: c.sources}
+			cfg := &Config{Environment: EnvTest, Model: ModelConfig{APIKey: "k", BaseURL: "http://x"}, Datasources: c.sources}
 			err := cfg.Validate()
 			if err == nil {
 				t.Fatal("Validate should fail, got nil error")
@@ -680,5 +686,52 @@ func TestValidateEnvironmentInvalid(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "environment") {
 		t.Errorf("error %q should mention environment", err.Error())
+	}
+}
+
+// TestLoadTimeoutDefaults 验证未显式配置 query_timeout/connect_timeout/read_timeout 时回退默认值。
+func TestLoadTimeoutDefaults(t *testing.T) {
+	path := writeTempConfig(t, minimalModel+"datasources:\n  - name: demo\n    type: mysql\n    dsn: \"user:pass@tcp(127.0.0.1:3306)/demo\"\n")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	ds := cfg.Datasources[0]
+	if got := time.Duration(ds.QueryTimeout); got != DefaultQueryTimeout {
+		t.Errorf("query_timeout = %v, want %v", got, DefaultQueryTimeout)
+	}
+	if got := time.Duration(ds.ConnectTimeout); got != DefaultConnectTimeout {
+		t.Errorf("connect_timeout = %v, want %v", got, DefaultConnectTimeout)
+	}
+	if got := time.Duration(ds.ReadTimeout); got != DefaultQueryTimeout+DefaultReadTimeoutBuffer {
+		t.Errorf("read_timeout = %v, want %v", got, DefaultQueryTimeout+DefaultReadTimeoutBuffer)
+	}
+}
+
+// TestLoadConnectReadTimeoutExplicit 验证 connect_timeout 与 read_timeout 可被显式覆盖。
+func TestLoadConnectReadTimeoutExplicit(t *testing.T) {
+	path := writeTempConfig(t, minimalModel+"datasources:\n  - name: demo\n    type: mysql\n    dsn: \"user:pass@tcp(127.0.0.1:3306)/demo\"\n    query_timeout: 30s\n    connect_timeout: 10s\n    read_timeout: 45s\n")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	ds := cfg.Datasources[0]
+	if got := time.Duration(ds.ConnectTimeout); got != 10*time.Second {
+		t.Errorf("connect_timeout = %v, want 10s", got)
+	}
+	if got := time.Duration(ds.ReadTimeout); got != 45*time.Second {
+		t.Errorf("read_timeout = %v, want 45s", got)
+	}
+}
+
+// TestLoadReadTimeoutMustExceedQueryTimeout 验证 read_timeout 小于等于 query_timeout 被拒绝。
+func TestLoadReadTimeoutMustExceedQueryTimeout(t *testing.T) {
+	path := writeTempConfig(t, minimalModel+"datasources:\n  - name: demo\n    type: mysql\n    dsn: \"user:pass@tcp(127.0.0.1:3306)/demo\"\n    query_timeout: 30s\n    read_timeout: 30s\n")
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("Load should fail when read_timeout is not greater than query_timeout, got nil error")
+	}
+	if !strings.Contains(err.Error(), "read_timeout") {
+		t.Errorf("error %q should mention read_timeout", err.Error())
 	}
 }

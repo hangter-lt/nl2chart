@@ -23,6 +23,10 @@ const (
 	DefaultMaxRows = 1000
 	// DefaultQueryTimeout 单次查询默认超时时间。
 	DefaultQueryTimeout = 30 * time.Second
+	// DefaultConnectTimeout 建立数据库连接默认超时时间。
+	DefaultConnectTimeout = 5 * time.Second
+	// DefaultReadTimeoutBuffer read_timeout 相对 query_timeout 的默认缓冲时长。
+	DefaultReadTimeoutBuffer = 5 * time.Second
 	// DefaultMaxConcurrency 查询默认最大并发度。
 	DefaultMaxConcurrency = 4
 	// DefaultMetaCacheDir 元数据缓存默认目录。
@@ -166,6 +170,10 @@ type SourceConfig struct {
 	MaxRows int `yaml:"max_rows"`
 	// QueryTimeout 单次查询超时时间，缺省回退 DefaultQueryTimeout。
 	QueryTimeout Duration `yaml:"query_timeout"`
+	// ConnectTimeout 建立数据库连接的最大等待时间，缺省回退 DefaultConnectTimeout。
+	ConnectTimeout Duration `yaml:"connect_timeout"`
+	// ReadTimeout 网络读写兜底超时，缺省取 query_timeout 加缓冲，须大于 query_timeout。
+	ReadTimeout Duration `yaml:"read_timeout"`
 	// MaxConcurrency 查询最大并发度，缺省回退 DefaultMaxConcurrency。
 	MaxConcurrency int `yaml:"max_concurrency"`
 }
@@ -373,6 +381,14 @@ func (s *SourceConfig) applyDefaults() {
 	if s.QueryTimeout == 0 {
 		s.QueryTimeout = Duration(DefaultQueryTimeout)
 	}
+	if s.ConnectTimeout == 0 {
+		s.ConnectTimeout = Duration(DefaultConnectTimeout)
+	}
+	if s.ReadTimeout == 0 {
+		if qt := time.Duration(s.QueryTimeout); qt > 0 {
+			s.ReadTimeout = Duration(qt + DefaultReadTimeoutBuffer)
+		}
+	}
 	if s.MaxConcurrency == 0 {
 		s.MaxConcurrency = DefaultMaxConcurrency
 	}
@@ -418,6 +434,9 @@ func (c *Config) Validate() error {
 	for i, ds := range c.Datasources {
 		if err := ds.validate(); err != nil {
 			return fmt.Errorf("datasources[%d] %q: %w", i, ds.Name, err)
+		}
+		if ds.ReadTimeout > 0 && ds.QueryTimeout > 0 && ds.ReadTimeout <= ds.QueryTimeout {
+			return fmt.Errorf("datasources[%d] %q: read_timeout (%s) must be greater than query_timeout (%s)", i, ds.Name, time.Duration(ds.ReadTimeout), time.Duration(ds.QueryTimeout))
 		}
 		if seen[ds.Name] {
 			return fmt.Errorf("datasource name %q is duplicated", ds.Name)

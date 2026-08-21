@@ -43,7 +43,10 @@ func NewClickHouse(cfg *config.SourceConfig) (*ClickHouse, error) {
 		return nil, fmt.Errorf("clickhouse: datasource.dsn is empty")
 	}
 
-	queryDB, err := sql.Open("clickhouse", cfg.DSN)
+	connectTimeout := resolveConnectTimeout(cfg)
+	readTimeout := resolveReadTimeout(cfg)
+
+	queryDB, err := clickhouseDB(cfg.DSN, connectTimeout, readTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: open query database: %w", err)
 	}
@@ -52,7 +55,7 @@ func NewClickHouse(cfg *config.SourceConfig) (*ClickHouse, error) {
 	if cfg.MetaDSN != "" && cfg.MetaDSN != cfg.DSN {
 		metaDSN = cfg.MetaDSN
 	}
-	metaDB, err := sql.Open("clickhouse", metaDSN)
+	metaDB, err := clickhouseDB(metaDSN, connectTimeout, readTimeout)
 	if err != nil {
 		queryDB.Close()
 		return nil, fmt.Errorf("clickhouse: open meta database: %w", err)
@@ -62,10 +65,7 @@ func NewClickHouse(cfg *config.SourceConfig) (*ClickHouse, error) {
 	if maxRows <= 0 {
 		maxRows = config.DefaultMaxRows
 	}
-	timeout := time.Duration(cfg.QueryTimeout)
-	if timeout <= 0 {
-		timeout = config.DefaultQueryTimeout
-	}
+	timeout := resolveQueryTimeout(cfg)
 	maxConcurrency := cfg.MaxConcurrency
 	if maxConcurrency <= 0 {
 		maxConcurrency = config.DefaultMaxConcurrency
@@ -90,6 +90,21 @@ func NewClickHouse(cfg *config.SourceConfig) (*ClickHouse, error) {
 		timeout:        timeout,
 		maxConcurrency: maxConcurrency,
 	}, nil
+}
+
+// clickhouseDB 解析 DSN 并注入建立连接与网络读写超时，返回连接池。
+func clickhouseDB(dsn string, connectTimeout, readTimeout time.Duration) (*sql.DB, error) {
+	opts, err := clickhouse.ParseDSN(dsn)
+	if err != nil {
+		return nil, err
+	}
+	if connectTimeout > 0 {
+		opts.DialTimeout = connectTimeout
+	}
+	if readTimeout > 0 {
+		opts.ReadTimeout = readTimeout
+	}
+	return clickhouse.OpenDB(opts), nil
 }
 
 // newClickHouseSource 构建 ClickHouse 数据源 Source 实例（含白名单包装）。

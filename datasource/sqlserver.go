@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,14 +47,23 @@ func NewSQLServer(cfg *config.SourceConfig) (*SQLServer, error) {
 		return nil, fmt.Errorf("sqlserver: datasource.dsn is empty")
 	}
 
-	queryDB, err := sql.Open("sqlserver", cfg.DSN)
+	queryDSN, err := sqlserverDSN(cfg.DSN, resolveConnectTimeout(cfg))
+	if err != nil {
+		return nil, fmt.Errorf("sqlserver: parse datasource.dsn: %w", err)
+	}
+
+	queryDB, err := sql.Open("sqlserver", queryDSN)
 	if err != nil {
 		return nil, fmt.Errorf("sqlserver: open query database: %w", err)
 	}
 
-	metaDSN := cfg.DSN
+	metaDSN := queryDSN
 	if cfg.MetaDSN != "" && cfg.MetaDSN != cfg.DSN {
-		metaDSN = cfg.MetaDSN
+		metaDSN, err = sqlserverDSN(cfg.MetaDSN, resolveConnectTimeout(cfg))
+		if err != nil {
+			queryDB.Close()
+			return nil, fmt.Errorf("sqlserver: parse datasource.meta_dsn: %w", err)
+		}
 	}
 	metaDB, err := sql.Open("sqlserver", metaDSN)
 	if err != nil {
@@ -64,10 +75,7 @@ func NewSQLServer(cfg *config.SourceConfig) (*SQLServer, error) {
 	if maxRows <= 0 {
 		maxRows = config.DefaultMaxRows
 	}
-	timeout := time.Duration(cfg.QueryTimeout)
-	if timeout <= 0 {
-		timeout = config.DefaultQueryTimeout
-	}
+	timeout := resolveQueryTimeout(cfg)
 	maxConcurrency := cfg.MaxConcurrency
 	if maxConcurrency <= 0 {
 		maxConcurrency = config.DefaultMaxConcurrency
@@ -92,6 +100,32 @@ func NewSQLServer(cfg *config.SourceConfig) (*SQLServer, error) {
 		timeout:        timeout,
 		maxConcurrency: maxConcurrency,
 	}, nil
+}
+
+// sqlserverDSN 将建立连接超时注入到 go-mssqldb 的连接串中。
+func sqlserverDSN(dsn string, connectTimeout time.Duration) (string, error) {
+	if connectTimeout <= 0 {
+		return dsn, nil
+	}
+	seconds := strconv.Itoa(int(connectTimeout.Seconds()))
+	if strings.HasPrefix(strings.ToLower(dsn), "sqlserver://") {
+		u, err := url.Parse(dsn)
+		if err != nil {
+			return "", err
+		}
+		q := u.Query()
+		setQueryParamFold(q, "connection timeout", seconds)
+		u.RawQuery = q.Encode()
+		return u.String(), nil
+	}
+	if strings.Contains(strings.ToLower(dsn), "connection timeout") {
+		return dsn, nil
+	}
+	trimmed := strings.TrimSpace(dsn)
+	if !strings.HasSuffix(trimmed, ";") {
+		trimmed += ";"
+	}
+	return trimmed + "connection timeout=" + seconds, nil
 }
 
 // newSQLServerSource 构建 SQL Server 数据源 Source 实例（含白名单包装）。

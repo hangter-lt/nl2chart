@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"nl2chart/config"
@@ -43,14 +44,23 @@ func NewPostgres(cfg *config.SourceConfig) (*Postgres, error) {
 		return nil, fmt.Errorf("postgres: datasource.dsn is empty")
 	}
 
-	queryDB, err := sql.Open("pgx", cfg.DSN)
+	queryDSN, err := postgresDSN(cfg.DSN, resolveConnectTimeout(cfg))
+	if err != nil {
+		return nil, fmt.Errorf("postgres: parse datasource.dsn: %w", err)
+	}
+
+	queryDB, err := sql.Open("pgx", queryDSN)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: open query database: %w", err)
 	}
 
-	metaDSN := cfg.DSN
+	metaDSN := queryDSN
 	if cfg.MetaDSN != "" && cfg.MetaDSN != cfg.DSN {
-		metaDSN = cfg.MetaDSN
+		metaDSN, err = postgresDSN(cfg.MetaDSN, resolveConnectTimeout(cfg))
+		if err != nil {
+			queryDB.Close()
+			return nil, fmt.Errorf("postgres: parse datasource.meta_dsn: %w", err)
+		}
 	}
 	metaDB, err := sql.Open("pgx", metaDSN)
 	if err != nil {
@@ -62,10 +72,7 @@ func NewPostgres(cfg *config.SourceConfig) (*Postgres, error) {
 	if maxRows <= 0 {
 		maxRows = config.DefaultMaxRows
 	}
-	timeout := time.Duration(cfg.QueryTimeout)
-	if timeout <= 0 {
-		timeout = config.DefaultQueryTimeout
-	}
+	timeout := resolveQueryTimeout(cfg)
 	maxConcurrency := cfg.MaxConcurrency
 	if maxConcurrency <= 0 {
 		maxConcurrency = config.DefaultMaxConcurrency
@@ -90,6 +97,19 @@ func NewPostgres(cfg *config.SourceConfig) (*Postgres, error) {
 		timeout:        timeout,
 		maxConcurrency: maxConcurrency,
 	}, nil
+}
+
+// postgresDSN 将建立连接超时注入到 pgx DSN 中，返回可被 pgx 重新解析的连接串。
+func postgresDSN(dsn string, connectTimeout time.Duration) (string, error) {
+	if connectTimeout <= 0 {
+		return dsn, nil
+	}
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return "", err
+	}
+	cfg.ConnectTimeout = connectTimeout
+	return cfg.ConnString(), nil
 }
 
 // newPostgresSource 构建 PostgreSQL 数据源 Source 实例（含白名单包装）。
