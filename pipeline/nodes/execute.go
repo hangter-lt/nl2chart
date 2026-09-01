@@ -62,6 +62,8 @@ func (n *ExecuteNode) Invoke(ctx context.Context, st *State) (*State, error) {
 		return nil, fmt.Errorf("execute: query: %w", err)
 	}
 
+	datasource.RedactSensitive(result)
+
 	logSQL(ctx, "execute", "done", slog.LevelInfo,
 		slog.String("data_source", st.SQL.DataSource),
 		slog.String("sql", st.SQL.SQL),

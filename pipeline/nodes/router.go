@@ -15,6 +15,7 @@ import (
 
 	"nl2chart/config"
 	"nl2chart/datasource"
+	"nl2chart/guard"
 )
 
 // 路由模式常量：请求复杂度分类结果，决定走 SQL 查询链路还是 Python 沙箱链路。
@@ -144,9 +145,9 @@ func (n *RouterNode) Invoke(ctx context.Context, st *State) (*State, error) {
 	}
 
 	messages, err := n.template.Format(ctx, map[string]any{
-		"manifest": formatManifest(manifests),
+		"manifest": guard.WrapUntrusted("manifest", formatManifest(manifests)),
 		"history":  buildQAMessages(st.History),
-		"question": st.NL,
+		"question": guard.WrapUntrusted("user_input", st.NL),
 	})
 	if err != nil {
 		// 模板渲染失败同样视为致命错误：回退 sql 不阻断主链路。

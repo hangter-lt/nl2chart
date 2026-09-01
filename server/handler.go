@@ -8,11 +8,11 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/cloudwego/eino/schema"
 
+	"nl2chart/guard"
 	"nl2chart/logging"
 )
 
@@ -154,10 +154,19 @@ func (h *Handler) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("invalid request body: %w", err))
 		return
 	}
-	content := strings.TrimSpace(req.Content)
+	content := guard.Sanitize(req.Content)
 	if content == "" {
 		writeError(w, http.StatusBadRequest, errors.New("content is required"))
 		return
+	}
+	switch guard.Detect(content) {
+	case guard.LevelBlock:
+		writeError(w, http.StatusBadRequest, errors.New("检测到可疑的提示词注入内容，请重新描述你的数据分析需求"))
+		return
+	case guard.LevelAudit:
+		slog.WarnContext(r.Context(), "handler: suspicious input",
+			"conversation_id", id,
+			"content", content)
 	}
 
 	// 会话不存在：尚未进入 SSE 流，返回普通 JSON 错误

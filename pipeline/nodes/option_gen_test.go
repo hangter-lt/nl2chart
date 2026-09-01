@@ -40,10 +40,10 @@ func TestBuildOptionGenMessages(t *testing.T) {
 	if msgs[0].Role != schema.System || !strings.Contains(msgs[0].Content, "数据可视化") {
 		t.Errorf("msgs[0] should be the system prompt, got role=%v", msgs[0].Role)
 	}
-	if msgs[1].Content != "时间范围?" || msgs[2].Content != "近6个月" {
+	if msgs[1].Content != "时间范围?" || !strings.Contains(msgs[2].Content, "近6个月") {
 		t.Errorf("history messages wrong: %q / %q", msgs[1].Content, msgs[2].Content)
 	}
-	if !strings.Contains(msgs[3].Content, "用户请求：各区域销售额") {
+	if !strings.Contains(msgs[3].Content, "用户请求：") || !strings.Contains(msgs[3].Content, "各区域销售额") {
 		t.Errorf("request message = %q", msgs[3].Content)
 	}
 	if !strings.Contains(msgs[4].Content, "查询结果：") || !strings.Contains(msgs[4].Content, "total_count") {

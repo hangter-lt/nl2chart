@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"nl2chart/datasource"
+	"nl2chart/guard"
 )
 
 // qualifiedTableName 渲染表的限定名 <源名>.<库名>.<表名>（如 sales_pg.public.orders）；
@@ -93,6 +94,11 @@ func formatQueryResult(r *datasource.QueryResult) string {
 	if len(rows) > maxSampleRows {
 		rows = rows[:maxSampleRows]
 	}
+	// 复制并截断单元格，避免影响回显结果；formatQueryResult 仅用于提示词上下文。
+	promptRows := make([][]any, 0, len(rows))
+	for _, row := range rows {
+		promptRows = append(promptRows, truncateRowCells(row))
+	}
 	types := make([]string, len(r.Types))
 	for i, t := range r.Types {
 		types[i] = string(t)
@@ -100,14 +106,43 @@ func formatQueryResult(r *datasource.QueryResult) string {
 	payload := map[string]any{
 		"columns":     r.Columns,
 		"types":       types,
-		"rows":        rows,
+		"rows":        promptRows,
 		"total_count": r.TotalCount,
 	}
 	b, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Sprintf("(failed to format query result: %v)", err)
 	}
-	return string(b)
+	return guard.ClampForPrompt(string(b), guard.MaxPromptDataBytes)
+}
+
+// maxPromptCellRunes 是注入提示词的单格字符串最大长度（按 rune 计）。
+const maxPromptCellRunes = 256
+
+// truncateRowCells 复制一行数据并对字符串单元格按 rune 截断，避免超长字段
+// 撑爆提示词上下文。
+func truncateRowCells(row []any) []any {
+	out := make([]any, len(row))
+	for i, v := range row {
+		if s, ok := v.(string); ok {
+			out[i] = truncateRunes(s, maxPromptCellRunes)
+			continue
+		}
+		out[i] = v
+	}
+	return out
+}
+
+// truncateRunes 按 rune 截断字符串，超出时追加省略号。
+func truncateRunes(s string, max int) string {
+	if max <= 0 {
+		return s
+	}
+	rs := []rune(s)
+	if len(rs) <= max {
+		return s
+	}
+	return string(rs[:max]) + "…"
 }
 
 // formatManifest 把表 manifest 头信息格式化为易读的文本摘要，供 clarify 阶段

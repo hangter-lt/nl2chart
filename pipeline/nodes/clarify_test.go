@@ -64,10 +64,10 @@ func TestBuildClarifyMessages(t *testing.T) {
 	if msgs[1].Role != schema.Assistant || msgs[1].Content != "时间范围?" {
 		t.Errorf("msgs[1] = %v %q, want assistant question", msgs[1].Role, msgs[1].Content)
 	}
-	if msgs[2].Role != schema.User || msgs[2].Content != "近6个月" {
+	if msgs[2].Role != schema.User || !strings.Contains(msgs[2].Content, "近6个月") {
 		t.Errorf("msgs[2] = %v %q, want user answer", msgs[2].Role, msgs[2].Content)
 	}
-	if msgs[3].Role != schema.User || msgs[3].Content != "统计销售额" {
+	if msgs[3].Role != schema.User || !strings.Contains(msgs[3].Content, "统计销售额") {
 		t.Errorf("msgs[3] = %v %q, want current request", msgs[3].Role, msgs[3].Content)
 	}
 }

@@ -22,15 +22,22 @@ func TestBuildQAMessages(t *testing.T) {
 	want := []struct {
 		role    schema.RoleType
 		content string
+		exact   bool
 	}{
-		{schema.Assistant, "q1"},
-		{schema.User, "a1"},
-		{schema.Assistant, "q2"},
-		{schema.User, "a2"},
+		{schema.Assistant, "q1", true},
+		{schema.User, "a1", false},
+		{schema.Assistant, "q2", true},
+		{schema.User, "a2", false},
 	}
 	for i, w := range want {
-		if msgs[i].Role != w.role || msgs[i].Content != w.content {
-			t.Errorf("msgs[%d] = %v %q, want %v %q", i, msgs[i].Role, msgs[i].Content, w.role, w.content)
+		if msgs[i].Role != w.role {
+			t.Errorf("msgs[%d].Role = %v, want %v", i, msgs[i].Role, w.role)
+		}
+		switch {
+		case w.exact && msgs[i].Content != w.content:
+			t.Errorf("msgs[%d].Content = %q, want %q", i, msgs[i].Content, w.content)
+		case !w.exact && !strings.Contains(msgs[i].Content, w.content):
+			t.Errorf("msgs[%d].Content = %q, want to contain %q", i, msgs[i].Content, w.content)
 		}
 	}
 

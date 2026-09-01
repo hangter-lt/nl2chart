@@ -13,6 +13,7 @@ import (
 
 	"nl2chart/config"
 	"nl2chart/datasource"
+	"nl2chart/guard"
 )
 
 // clarifySystemPrompt 是意图澄清节点的系统提示，要求 LLM 输出
@@ -125,17 +126,17 @@ func (n *ClarifyNode) Invoke(ctx context.Context, st *State) (*State, error) {
 // 而非 formatMetadata（完整列结构），以减少 token 消耗。
 func buildClarifyMessages(st *State, manifests []*datasource.TableManifest) []*schema.Message {
 	messages := []*schema.Message{
-		schema.SystemMessage(clarifySystemPrompt + "\n\n数据库表概览（仅表头信息）：\n" + formatManifest(manifests) + "\n\n" + requestCurrentTime(st)),
+		schema.SystemMessage(clarifySystemPrompt + "\n\n数据库表概览（仅表头信息）：\n" + guard.WrapUntrusted("manifest", formatManifest(manifests)) + "\n\n" + requestCurrentTime(st)),
 	}
 
 	for _, qa := range st.History {
 		messages = append(messages,
 			schema.AssistantMessage(qa.Question, nil),
-			schema.UserMessage(qa.Answer),
+			schema.UserMessage(guard.WrapUntrusted("user_answer", qa.Answer)),
 		)
 	}
 
-	messages = append(messages, schema.UserMessage(st.NL))
+	messages = append(messages, schema.UserMessage(guard.WrapUntrusted("user_input", st.NL)))
 	return messages
 }
 

@@ -15,6 +15,7 @@ import (
 
 	"nl2chart/config"
 	"nl2chart/datasource"
+	"nl2chart/guard"
 )
 
 // nl2sqlSystemPrompt 是 NL2SQL 节点的系统提示，要求 LLM 输出
@@ -108,9 +109,9 @@ func (n *Nl2SqlNode) Invoke(ctx context.Context, st *State) (*State, error) {
 	}
 
 	messages, err := n.template.Format(ctx, map[string]any{
-		"schema":       schemaText,
+		"schema":       guard.WrapUntrusted("schema", schemaText),
 		"history":      buildQAMessages(st.History),
-		"question":     st.NL,
+		"question":     guard.WrapUntrusted("user_input", st.NL),
 		"current_time": requestCurrentTime(st),
 	})
 	if err != nil {
@@ -186,9 +187,9 @@ func (n *Nl2SqlNode) Invoke(ctx context.Context, st *State) (*State, error) {
 			return nil, fmt.Errorf("nl2sql: fallback load all tables: %w", ferr)
 		}
 		fallbackMessages, ferr := n.template.Format(ctx, map[string]any{
-			"schema":       formatMetadata(allTables),
+			"schema":       guard.WrapUntrusted("schema", formatMetadata(allTables)),
 			"history":      buildQAMessages(st.History),
-			"question":     st.NL,
+			"question":     guard.WrapUntrusted("user_input", st.NL),
 			"current_time": requestCurrentTime(st),
 		})
 		if ferr != nil {
@@ -218,7 +219,7 @@ func buildQAMessages(history []QA) []*schema.Message {
 	for _, qa := range history {
 		messages = append(messages,
 			schema.AssistantMessage(qa.Question, nil),
-			schema.UserMessage(qa.Answer),
+			schema.UserMessage(guard.WrapUntrusted("user_answer", qa.Answer)),
 		)
 	}
 	return messages

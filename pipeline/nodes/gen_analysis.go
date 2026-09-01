@@ -18,6 +18,7 @@ import (
 
 	"nl2chart/config"
 	"nl2chart/datasource"
+	"nl2chart/guard"
 )
 
 // genAnalysisSystemPrompt 是分析脚本生成节点的系统提示，要求 LLM 输出
@@ -146,15 +147,18 @@ func (n *GenAnalysisNode) Invoke(ctx context.Context, st *State) (*State, error)
 	inputData := "(no data)"
 	if len(st.ScriptInputData) > 0 {
 		inputData = string(st.ScriptInputData)
+		if len(inputData) > guard.MaxPromptDataBytes {
+			inputData = guard.ClampForPrompt(inputData, guard.MaxPromptDataBytes) + "\n(查询结果已按大小截断)"
+		}
 	}
 
 	messages, err := n.template.Format(ctx, map[string]any{
-		"schema":       schemaText,
+		"schema":       guard.WrapUntrusted("schema", schemaText),
 		"allowlist":    formatAllowlist(n.allowlist),
 		"history":      buildQAMessages(st.History),
-		"question":     st.NL,
-		"queries":      formatQueriesForPrompt(st.ScriptQueries),
-		"input_data":   inputData,
+		"question":     guard.WrapUntrusted("user_input", st.NL),
+		"queries":      guard.WrapUntrusted("queries", formatQueriesForPrompt(st.ScriptQueries)),
+		"input_data":   guard.WrapUntrusted("input_data", inputData),
 		"current_time": requestCurrentTime(st),
 	})
 	if err != nil {

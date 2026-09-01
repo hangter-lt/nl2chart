@@ -68,6 +68,8 @@ func (n *FetchDataNode) Invoke(ctx context.Context, st *State) (*State, error) {
 			return nil, fmt.Errorf("fetch_data: query at index %d: %w", i, err)
 		}
 
+		datasource.RedactSensitive(result)
+
 		logSQL(ctx, "fetch_data", "done", slog.LevelInfo,
 			slog.Int("index", i),
 			slog.String("data_source", q.DataSource),

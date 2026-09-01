@@ -15,6 +15,7 @@ import (
 
 	"nl2chart/config"
 	"nl2chart/datasource"
+	"nl2chart/guard"
 )
 
 // genQueriesSystemPrompt 是查询生成节点的系统提示，要求 LLM 输出
@@ -102,9 +103,9 @@ func (n *GenQueriesNode) Invoke(ctx context.Context, st *State) (*State, error) 
 	}
 
 	messages, err := n.template.Format(ctx, map[string]any{
-		"schema":       schemaText,
+		"schema":       guard.WrapUntrusted("schema", schemaText),
 		"history":      buildQAMessages(st.History),
-		"question":     st.NL,
+		"question":     guard.WrapUntrusted("user_input", st.NL),
 		"current_time": requestCurrentTime(st),
 	})
 	if err != nil {

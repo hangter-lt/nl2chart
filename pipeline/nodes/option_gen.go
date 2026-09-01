@@ -14,6 +14,7 @@ import (
 
 	"nl2chart/chart"
 	"nl2chart/config"
+	"nl2chart/guard"
 )
 
 // optionGenSystemPrompt 是图表生成节点的系统提示，要求 LLM 判断数据是否
@@ -186,13 +187,13 @@ func buildOptionGenMessages(st *State) []*schema.Message {
 	for _, qa := range st.History {
 		messages = append(messages,
 			schema.AssistantMessage(qa.Question, nil),
-			schema.UserMessage(qa.Answer),
+			schema.UserMessage(guard.WrapUntrusted("user_answer", qa.Answer)),
 		)
 	}
 
 	messages = append(messages,
-		schema.UserMessage("用户请求："+st.NL),
-		schema.UserMessage("查询结果：\n"+formatQueryResult(st.Result)),
+		schema.UserMessage("用户请求："+guard.WrapUntrusted("user_input", st.NL)),
+		schema.UserMessage("查询结果：\n"+guard.WrapUntrusted("query_result", formatQueryResult(st.Result))),
 	)
 	return messages
 }

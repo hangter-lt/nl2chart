@@ -13,6 +13,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"nl2chart/config"
+	"nl2chart/guard"
 )
 
 // insightSystemPrompt 是数据洞察节点的系统提示，要求 LLM 基于查询结果
@@ -146,11 +147,11 @@ func buildInsightMessages(st *State) []*schema.Message {
 	for _, qa := range st.History {
 		messages = append(messages,
 			schema.AssistantMessage(qa.Question, nil),
-			schema.UserMessage(qa.Answer),
+			schema.UserMessage(guard.WrapUntrusted("user_answer", qa.Answer)),
 		)
 	}
 
-	content := "用户请求：" + st.NL + "\n查询结果：\n" + formatQueryResult(st.Result)
+	content := "用户请求：" + guard.WrapUntrusted("user_input", st.NL) + "\n查询结果：\n" + guard.WrapUntrusted("query_result", formatQueryResult(st.Result))
 	if st.Result != nil && st.Result.Truncated {
 		content += "\n注意：以上查询结果已被截断，请仅基于已展示数据做洞察，并在 summary 末尾注明「（基于截断数据）」。"
 	}
