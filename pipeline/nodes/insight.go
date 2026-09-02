@@ -28,14 +28,14 @@ const insightSystemPrompt = `你是数据分析洞察专家。请基于给定的
 要点类型与规则：
 - 最大值 / 最小值：label 形如"最高值"/"最低值"，value 形如"华东 128000"，即维度成员与度量值成对出现
 - 排名：label 形如"排名"，value 形如"1.华东 128000 2.华北 96000"，最多列前 5 名
-- 占比：label 形如"占比"，value 形如"华东 57%"，列主要成员的份额
-- 趋势：仅当数据含时间维度时给出，label 形如"趋势"，direction 取 "up"/"down"/"flat"，value 形如"逐月上升"
-- 仅基于给定查询结果做描述性统计，不得编造结果之外的数据，不得做同比/环比等需要额外取数的推算
+- 占比：label 形如"占比"，value 形如"华东 57%"，列主要成员的份额；占比/份额允许基于给定结果做简单除法计算
+- 趋势：仅当数据含时间维度时给出，label 形如"趋势"，direction 取 "up"/"down"/"flat"，value 形如"逐月上升"；direction 必须与 value 描述方向一致
+- 仅基于给定查询结果做描述性统计，不得编造结果之外的数据；不得做同比/环比等需要额外取数或跨期比对才能得出的推算
 - 数值必须与查询结果完全一致，禁止四舍五入、改写或杜撰
 - 若结果被截断，仅就已展示数据做洞察，并在 summary 末尾注明「（基于截断数据）」
 - 若结果为空或无统计价值，summary 填"当前查询无可用数据"，points 留空数组
 
-只输出 JSON 对象本身，不要使用 markdown 代码块，不要附带任何解释。`
+` + jsonOnlySuffix
 
 // Insight 是对查询结果的数据洞察：一句摘要 + 若干结构化要点。
 // 由 InsightNode 生成，挂载到 PipelineOutput.Insight，供 agent 转述给用户。
@@ -106,7 +106,7 @@ func (n *InsightNode) Invoke(ctx context.Context, st *State) (*Insight, error) {
 			slog.String("messages", messagesJSON(msgs)),
 		)
 
-		msg, err := n.cm.Generate(ctx, msgs, model.WithTemperature(float32(n.cfg.Model.Temperature)))
+		msg, err := n.cm.Generate(ctx, msgs, model.WithTemperature(temperatureFor("insight", n.cfg.Model.Temperature)))
 		if err != nil {
 			logLLM(ctx, "insight", "error", slog.String("error", err.Error()))
 			return nil, fmt.Errorf("insight: generate: %w", err)

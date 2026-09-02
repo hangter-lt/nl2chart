@@ -40,23 +40,17 @@ const routerSystemPrompt = `你是数据可视化系统的需求路由专家。�
 - 需要滑动窗口统计（滚动平均/移动平均）、透视表、分组后二次计算等 SQL 难以表达的分析
 - 需要多步数据转换、标准化或复杂算法实现
 
-其余常见的聚合、筛选与分组统计（SUM/COUNT/AVG、GROUP BY、时间范围筛选等）应判定为 "mode: sql"。
+以下情形应判定为 "mode: sql"（纯 SQL 可表达的需求）：
+- SUM/COUNT/AVG 等聚合、GROUP BY 分组、时间范围筛选、排序取 Top N 等常见聚合统计
 
-呈现形式 "present" 取值只能是 "chart"、"table" 或 "raw"，按以下规则判断：
-- 用户明确要求画图/图表（如"画图""图表""柱状图""趋势图"）→ "chart"，即使数据是明细也要以用户要求为准
-- 用户明确要求列表/表格/明细/清单 → "table"
-- 用户询问单个数值（如"总额""总数""平均值""最大值""最小值""中位数"）→ "raw"
-- 无明确要求时，按数据形态判断：
-  - 聚合结果有趋势、对比、占比、分布等可视化价值 → "chart"
-  - 明细、枚举类数据列表（如订单明细、配置项）无可视化价值 → "table"
-  - 结果本身是单个数值或极简键值对 → "raw"
+` + presentClassificationRules + `
 
 请输出一个 JSON 对象，且必须恰好包含三个字段：
 - "mode"：字符串，取值只能是 "sql" 或 "python"
 - "present"：字符串，取值只能是 "chart"、"table" 或 "raw"
 - "reason"：字符串，简要说明该请求为何走 sql/python 路线以及选择该呈现形式的原因
 
-只输出 JSON 对象本身，不要使用 markdown 代码块，不要附带任何解释。`
+` + jsonOnlySuffix
 
 // routerResult 是 Router 节点要求 LLM 返回的结构化输出：路由模式、呈现形式与其判定理由。
 type routerResult struct {
@@ -180,7 +174,7 @@ func (n *RouterNode) Invoke(ctx context.Context, st *State) (*State, error) {
 			slog.String("messages", messagesJSON(msgs)),
 		)
 
-		msg, err := n.cm.Generate(ctx, msgs, model.WithTemperature(float32(n.cfg.Model.Temperature)))
+		msg, err := n.cm.Generate(ctx, msgs, model.WithTemperature(temperatureFor("router", n.cfg.Model.Temperature)))
 		if err != nil {
 			logLLM(ctx, "router", "error", slog.String("error", err.Error()))
 			return nil, fmt.Errorf("router: generate: %w", err)

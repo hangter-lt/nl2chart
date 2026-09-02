@@ -25,16 +25,16 @@ const clarifySystemPrompt = `你是数据可视化系统的意图澄清助手。
 - 涉及时间类数据时的时间范围（如近6个月、2024年全年）
 - 筛选或分组维度（如区域、产品、部门）
 
-以下任一要素缺失或含糊时请求视为不清晰。
+以下任一要素缺失或含糊时请求视为不清晰，此时应输出 clear=false，并针对每个缺失要素给出一个澄清问题。
 
-表结构仅用于判断数据可支持性。语义清晰且存在合理候选字段时即判定 clear=true，不要因为找不到精确字段名而过度严格。
+表结构仅用于判断数据可支持性。语义清晰且存在合理候选字段时即判定 clear=true，不要因为找不到精确字段名而过度严格。无法确认数据可支持性时，也应优先输出候选表供后续复用。
 
 请输出一个 JSON 对象，且必须恰好包含三个字段：
 - "clear"：布尔值，意图足够清晰可直接执行时为 true，否则为 false
-- "questions"：字符串数组，每个缺失要素对应一个澄清问题；"clear" 为 true 时该数组必须为空
+- "questions"：字符串数组，每个缺失要素对应一个澄清问题；"clear" 为 true 时该数组必须为空；最多只追问最关键的 2~3 个问题，不要连环追问
 - "candidate_tables"：字符串数组，从提供的表概览中选出与用户请求相关的表名（不含库名前缀）；即使 clear 为 false 也应输出候选表供下轮复用
 
-只输出 JSON 对象本身，不要使用 markdown 代码块，不要附带任何解释。`
+` + jsonOnlySuffix
 
 // QA 表示一轮对话（一个问题及其回答），用于组装模型对话历史。
 type QA struct {
@@ -91,7 +91,7 @@ func (n *ClarifyNode) Invoke(ctx context.Context, st *State) (*State, error) {
 		slog.String("messages", messagesJSON(msgs)),
 	)
 
-	msg, err := n.cm.Generate(ctx, msgs, model.WithTemperature(float32(n.cfg.Model.Temperature)))
+	msg, err := n.cm.Generate(ctx, msgs, model.WithTemperature(temperatureFor("clarify", n.cfg.Model.Temperature)))
 	if err != nil {
 		logLLM(ctx, "clarify", "error", slog.String("error", err.Error()))
 		return nil, fmt.Errorf("clarify: generate: %w", err)

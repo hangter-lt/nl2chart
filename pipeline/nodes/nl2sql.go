@@ -30,12 +30,20 @@ const nl2sqlSystemPrompt = `你是数据可视化系统的 SQL 专家。请基�
 - data_source 必须为已载入数据源名，取自表结构概览中表全名的第一段。
 - 请求涉及指标计算时，优先使用显式的聚合函数（SUM、COUNT、AVG 等）。
 - 为便于图表渲染，添加合理的 GROUP BY / ORDER BY，并给出合理的 LIMIT。
-- 输出一个 JSON 对象，且必须恰好包含三个字段：
+- 当字段或语义存在歧义时，选择最简单、最符合常理的一种解读，并在 reason 中说明。
+- 涉及时间过滤时，使用目标数据源方言的当前时间/日期函数（如 NOW()、CURRENT_TIMESTAMP、SYSDATE）与标准日期函数。
+
+输出示例（表结构含 sales_pg.public.sales 的 product、amount 两列）：
+用户请求："各产品销量"
+输出：
+{{"data_source": "sales_pg", "sql": "SELECT product, SUM(amount) AS total FROM public.sales GROUP BY product ORDER BY total DESC LIMIT 10", "reason": "按产品聚合销量并降序取前10"}}
+
+请输出一个 JSON 对象，且必须恰好包含三个字段：
   - "data_source"：字符串，目标数据源名称
   - "sql"：字符串，SQL 语句
   - "reason"：字符串，简要说明该 SQL 如何回答用户请求
 
-只输出 JSON 对象本身，不要使用 markdown 代码块，不要附带任何解释。`
+` + jsonOnlySuffix
 
 // nl2sqlResult 是 nl2sql 节点要求 LLM 返回的结构化输出：目标数据源、
 // 生成的 SQL 语句及其生成理由。
@@ -134,7 +142,7 @@ func (n *Nl2SqlNode) Invoke(ctx context.Context, st *State) (*State, error) {
 			slog.String("messages", messagesJSON(msgs)),
 		)
 
-		msg, err := n.cm.Generate(ctx, msgs, model.WithTemperature(float32(n.cfg.Model.Temperature)))
+		msg, err := n.cm.Generate(ctx, msgs, model.WithTemperature(temperatureFor("nl2sql", n.cfg.Model.Temperature)))
 		if err != nil {
 			logLLM(ctx, "nl2sql", "error", slog.String("error", err.Error()))
 			return nil, fmt.Errorf("nl2sql: generate: %w", err)

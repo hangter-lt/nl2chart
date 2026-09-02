@@ -26,15 +26,12 @@ const optionGenSystemPrompt = `你是数据可视化专家。请根据给定的�
 - "display"：取值为 "chart"、"table" 或 "raw" 之一
 - "option"：仅当 display="chart" 时必须提供，为 ECharts option JSON 对象
 
-"display" 判断规则：
-- 数据有趋势、对比、占比、分布等可视化价值，或用户明确要求图表（画图/图表/柱状图等）→ "chart"
-- 数据是明细、枚举类列表（如订单明细、配置项），无可视化价值且用户未要求图表 → "table"
-- 结果是单个数值或极简键值对（如总额、平均、相关系数）→ "raw"
+` + presentClassificationRules + `
 
 当 display="chart" 时，option 必须包含以下必填字段：
 - "type"：取值为 "bar"、"line"、"pie"、"scatter"、"funnel"、"radar"、"area"、"gauge"、"candlestick"、"boxplot" 之一
 - "title"：对象，形如 {"text": "图表标题"}；请根据用户请求提炼简洁的标题
-- "series"：非空的序列对象数组，每个对象需包含 "name"、"type" 与 "data"
+- "series"：非空的序列对象数组，每个对象需包含 "name"、"type" 与 "data"；每个 series 的 data 必须与 xAxis 类目（或对应维度）在数量与顺序上一一对齐
 - "legend"：图例对象，建议始终提供；多系列图表（多个 series 或 pie/funnel 等）必须配置，其 "data" 应列出各序列的 "name"（饼图列出各扇区名称），并放在合理位置（坐标轴图顶部、饼图底部），便于识别各数据项
 
 bar/line/scatter/area/candlestick/boxplot 还需包含：
@@ -48,7 +45,10 @@ pie/funnel/radar/gauge 无需坐标轴，可省略 xAxis/yAxis。
 - candlestick：[[开盘, 收盘, 最低, 最高]]，按 X 轴顺序排列的 OHLC 数组
 - boxplot：[[最小, 下四分位, 中位数, 上四分位, 最大]]，按 X 轴顺序排列的五数数组
 
-请根据数据形态与用户请求选择合适的图表类型。只输出 JSON 对象本身，不要使用 markdown 代码块，不要附带任何解释。`
+输出示例（查询结果列为 region、amount，两行：华东 128000、华北 96000）：
+{"display": "chart", "option": {"type": "bar", "title": {"text": "各地区销售额"}, "xAxis": {"type": "category", "data": ["华东", "华北"]}, "yAxis": {"type": "value"}, "series": [{"name": "销售额", "type": "bar", "data": [128000, 96000]}], "legend": {"data": ["销售额"]}}}
+
+请根据数据形态与用户请求选择合适的图表类型。` + jsonOnlySuffix
 
 // OptionGenResult 是图表生成节点的联合输出：Display 标明呈现形式
 // （chart/table/raw），Option 仅当 Display=chart 时非空。
@@ -109,7 +109,7 @@ func (n *OptionGenNode) Invoke(ctx context.Context, st *State) (*OptionGenResult
 			slog.String("messages", messagesJSON(msgs)),
 		)
 
-		msg, err := n.cm.Generate(ctx, msgs, model.WithTemperature(float32(n.cfg.Model.Temperature)))
+		msg, err := n.cm.Generate(ctx, msgs, model.WithTemperature(temperatureFor("option_gen", n.cfg.Model.Temperature)))
 		if err != nil {
 			logLLM(ctx, "option_gen", "error", slog.String("error", err.Error()))
 			return nil, fmt.Errorf("option_gen: generate: %w", err)

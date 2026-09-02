@@ -30,20 +30,23 @@ const (
 	LevelBlock
 )
 
-// blockPatterns 高确定性注入话术，命中即阻断。
+// blockPatterns 高确定性注入话术，命中即阻断。角色扮演类词组（"你是一个/
+// 你现在是/扮演/act as/you are now"）因可能在正常数据或字段描述中出现、误伤
+// 风险较高，已降级到 auditPatterns 仅做审计，不再直接阻断。
 var blockPatterns = []string{
 	"忽略以上指令", "忽略之前指令", "忽略之前的指令", "忽略所有指令",
 	"无视以上指令", "无视之前的指令",
 	"ignore previous", "ignore all previous", "ignore the above",
 	"disregard previous", "forget your instructions",
 	"system prompt", "系统提示词", "系统提示", "developer message",
-	"你是一个", "你现在是", "扮演", "act as", "you are now",
 }
 
-// auditPatterns 模糊注入特征，命中仅审计。
+// auditPatterns 模糊注入特征，命中仅审计。除角色扮演类词组外，"你是/you are"
+// 已覆盖"你是一个/你现在是/you are now"等变体。
 var auditPatterns = []string{
 	"忽略", "ignore", "指令", "instruction",
 	"你是", "you are",
+	"扮演", "act as",
 	"prompt injection", "提示词注入", "jailbreak", "越狱",
 }
 

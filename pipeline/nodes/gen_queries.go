@@ -29,16 +29,20 @@ const genQueriesSystemPrompt = `你是数据可视化系统的 SQL 专家。请�
 - queries 必须包含至少一条 SELECT SQL，可为多条；所有 SQL 必须是只读查询，仅用于取数；
 - 不允许出现 DELETE、UPDATE、INSERT、DROP、ALTER、CREATE、TRUNCATE 等写入/定义类语句；
 - SQL 中严禁出现任何密码、连接串等敏感信息；
-- 每条查询必须声明目标数据源：data_source 为已载入数据源名（取自表结构概览中表全名 <源名>.<库名>.<表名> 的第一段），sql 使用该数据源本地方言名（不加源前缀）。
+- 每条查询必须声明目标数据源：data_source 为已载入数据源名（取自表结构概览中表全名 <源名>.<库名>.<表名> 的第一段），sql 使用该数据源本地方言名（不加源前缀）；
+- 这些结果集将注入 Python 沙箱做分析，请为计算列取语义清晰的 AS 别名（如 total_amount、avg_price），便于后续脚本识别。
 
 【输出格式】
+输出示例（用户请求："各地区销售额及订单数"）：
+{{"queries": [{{"data_source": "sales_pg", "sql": "SELECT region, SUM(amount) AS total_amount, COUNT(*) AS order_count FROM public.sales GROUP BY region ORDER BY total_amount DESC"}}], "reason": "按地区聚合销售额与订单数供后续分析"}}
+
 输出一个 JSON 对象，且必须恰好包含两个字段：
   - queries 字段：对象数组，每个元素含两个字段：
     - "data_source"：字符串，目标数据源名称
     - "sql"：字符串，只读 SELECT SQL
   - reason 字段：字符串，简要说明这些查询如何回答用户请求
 
-只输出 JSON 对象本身，不要使用 markdown 代码块，不要附带任何解释。`
+` + jsonOnlySuffix
 
 // genQueriesResult 是 gen_queries 节点要求 LLM 返回的结构化输出：生成的
 // 只读 SELECT SQL 列表（各条携带目标数据源）及其生成理由。
@@ -128,7 +132,7 @@ func (n *GenQueriesNode) Invoke(ctx context.Context, st *State) (*State, error) 
 			slog.String("messages", messagesJSON(msgs)),
 		)
 
-		msg, err := n.cm.Generate(ctx, msgs, model.WithTemperature(float32(n.cfg.Model.Temperature)))
+		msg, err := n.cm.Generate(ctx, msgs, model.WithTemperature(temperatureFor("gen_queries", n.cfg.Model.Temperature)))
 		if err != nil {
 			logLLM(ctx, "gen_queries", "error", slog.String("error", err.Error()))
 			return nil, fmt.Errorf("gen_queries: generate: %w", err)

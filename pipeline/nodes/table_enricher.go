@@ -21,7 +21,7 @@ const tableEnrichSystemPrompt = `你是数据库分析专家。请根据提供�
 要求：
 - 用中文描述，2-3句话
 - 说明表存储什么数据、主要用途
-- 提及关键字段（主键、分类字段、指标字段）
+- 提及关键字段（主键、分类字段、指标字段），字段名保持原文精确（如 region、amount），便于 agent 检索
 - 不要列举所有字段，只提关键的
 - 不要使用 markdown 格式，输出纯文本`
 
@@ -131,7 +131,7 @@ func (e *llmTableEnricher) generateDescription(ctx context.Context, t *datasourc
 		slog.String("messages", messagesJSON(messages)),
 	)
 
-	msg, err := e.cm.Generate(ctx, messages, model.WithTemperature(float32(e.cfg.Model.Temperature)))
+	msg, err := e.cm.Generate(ctx, messages, model.WithTemperature(temperatureFor("table_enricher", e.cfg.Model.Temperature)))
 	if err != nil {
 		logLLM(ctx, "table_enricher", "error",
 			slog.String("table", t.Schema+"."+t.Name),

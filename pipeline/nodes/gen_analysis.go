@@ -40,11 +40,13 @@ const genAnalysisSystemPrompt = `你是数据可视化系统的 Python 数据分
     import pandas as pd
     with open("/workspace/input_data.json", "r", encoding="utf-8") as f:
         data = json.load(f)
-    # data["queries"] 为各 SQL 结果集列表，每个元素包含 columns/rows/types
+    # data["queries"] 为各 SQL 结果集列表，每个元素包含 columns/rows/types，可按需遍历合并多个结果集
     df = pd.DataFrame(data["queries"][0]["rows"], columns=data["queries"][0]["columns"])
 
 【输出契约】
-- 仅将最终结果 JSON 写到标准输出（print 或 json.dump 到 sys.stdout），格式必须为结果对象：columns 字段为列名字符串数组、rows 字段为行数据二维数组、types 字段可选为列类型数组（number/string/boolean/time）；
+- 仅将最终结果 JSON 写到标准输出（print 或 json.dump 到 sys.stdout），格式必须为结果对象：columns 字段为列名字符串数组、rows 字段为行数据二维数组、types 字段为列类型数组（number/string/boolean/time）；
+- types 请尽量给出，并保证每列类型与实际数据一致：整数/浮点数为 number、日期时间为 time、布尔为 boolean、文本为 string；
+- rows 中每个元素必须是 JSON 可序列化的原生标量（str/int/float/bool/None）；若使用 pandas/numpy 得到结果，务必先转换为原生类型（如 df.astype(object).values.tolist() 或在 json.dump 时使用 default=str），严禁直接序列化 numpy.int64/numpy.float64 等类型，否则会导致结果污染或序列化失败；
 - 日志与调试信息一律写到标准错误（sys.stderr），严禁写入 stdout 污染结果；
 - 脚本正常结束退出码为 0；失败时向 stderr 写明错误原因并以非 0 退出。
 
@@ -181,7 +183,7 @@ func (n *GenAnalysisNode) Invoke(ctx context.Context, st *State) (*State, error)
 			slog.String("messages", messagesJSON(msgs)),
 		)
 
-		msg, err := n.cm.Generate(ctx, msgs, model.WithTemperature(float32(n.cfg.Model.Temperature)))
+		msg, err := n.cm.Generate(ctx, msgs, model.WithTemperature(temperatureFor("gen_analysis", n.cfg.Model.Temperature)))
 		if err != nil {
 			logLLM(ctx, "gen_analysis", "error", slog.String("error", err.Error()))
 			return nil, fmt.Errorf("gen_analysis: generate: %w", err)
