@@ -61,6 +61,23 @@ func TestBuildClarifyMessages(t *testing.T) {
 	if !strings.Contains(msgs[0].Content, "当前时间：") {
 		t.Errorf("system message should contain current time, got:\n%s", msgs[0].Content)
 	}
+	// 时间策略：涉时间强制追问、禁止默认兜底、不涉时间不追问。
+	if !strings.Contains(msgs[0].Content, "时间范围按以下规则") {
+		t.Errorf("system message should contain time policy rules, got:\n%s", msgs[0].Content)
+	}
+	if !strings.Contains(msgs[0].Content, "默认时间范围") {
+		t.Errorf("system message should forbid default time range, got:\n%s", msgs[0].Content)
+	}
+	if !strings.Contains(msgs[0].Content, "不要追问时间") {
+		t.Errorf("system message should not ask time for non-time requests, got:\n%s", msgs[0].Content)
+	}
+	// 已明确的时间范围（如"本月""去年"）应视为已提供，不得追问；仅未提供/含糊才追问。
+	if !strings.Contains(msgs[0].Content, "已给出明确时间范围") {
+		t.Errorf("system message should treat explicit time ranges as provided, got:\n%s", msgs[0].Content)
+	}
+	if !strings.Contains(msgs[0].Content, "未提供时间范围或范围含糊") {
+		t.Errorf("system message should only ask when time range is missing or ambiguous, got:\n%s", msgs[0].Content)
+	}
 	if msgs[1].Role != schema.Assistant || msgs[1].Content != "时间范围?" {
 		t.Errorf("msgs[1] = %v %q, want assistant question", msgs[1].Role, msgs[1].Content)
 	}

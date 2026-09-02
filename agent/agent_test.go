@@ -392,6 +392,20 @@ func TestUnrelatedReply(t *testing.T) {
 	}
 }
 
+// TestAgentInstructionClarifyTerminate 验证澄清指令中明确「用户拒绝提供必要
+// 信息（如时间范围）即终止、不得继续追问或再次调用工具」的规则。
+func TestAgentInstructionClarifyTerminate(t *testing.T) {
+	if !strings.Contains(agentInstruction, "拒绝提供必要信息") {
+		t.Error("agentInstruction should mention refusal of required information")
+	}
+	if !strings.Contains(agentInstruction, "不得继续追问") {
+		t.Error("agentInstruction should forbid further questioning on refusal")
+	}
+	if !strings.Contains(agentInstruction, "不得再次调用工具") {
+		t.Error("agentInstruction should forbid another tool call on refusal")
+	}
+}
+
 // TestAgentConversation 验证完整会话链路：模型首轮 tool_call → pipeline 执行
 // 产出 option → 模型第二轮生成总结文本；同时确认 pipeline 的图表生成分支被调用。
 func TestAgentConversation(t *testing.T) {
